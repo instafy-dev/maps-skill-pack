@@ -107,7 +107,7 @@ test('the trip reference: a one-place trip reads "One base" and Phase B first, a
   assert.match(flat(capped), /Its Wikipedia article only where the turn found no such site that names it and can be read\./);
   // the reply: the stay with its dates and days and the Assumed: line, also for one place; a day with one place, or a
   // failing check, only when the time ran out
-  assert.match(flat(oneBase), /The reply \("Reply", at the end\): the stay with its dates and days as `uw plan` prints them, the `Assumed:` line \(the dates too, when the person gave none\), where to stay and why\./);
+  assert.match(flat(oneBase), /The reply \("Reply", at the end\): the stay with its dates as `uw plan` prints them and the days as `uw validate` does, the `Assumed:` line \(the dates too, when the person gave none\), where to stay and why\./);
   assert.match(flat(reply), /as `uw plan` prints it \("Route for the reply"; one stop: "Stay for the reply"\)/);
   assert.match(flat(reply), /2\. The `Assumed:` line from step 0: only what you filled in, the dates too when the person gave none\./);
   assert.match(flat(reply), /When the time ran out with `uw validate` failing, or naming a full day with one place to see, say plainly what is missing/);
@@ -137,7 +137,7 @@ test('a trip of several stops reads its steps 2-6 whole, from their own file, al
 
 test('uw plan --json carries the stay or route for the reply with its dates and the "Assumed:" line, as the plain output prints it', async () => {
   const site = 'seville';
-  assert.equal((await uw(['new', site, '--title', 'First visit to Seville', '--center', '-5.99534,37.38863', '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'First visit to Seville', '--center', '-5.99534,37.38863', '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
   const dir = path.join(tmp, site);
   const write = (layer, feats) => fs.writeFileSync(path.join(dir, 'data', `${layer}.geojson`), JSON.stringify({ type: 'FeatureCollection', features: feats }));
   const cfgPath = path.join(dir, 'map.config.json');
@@ -160,7 +160,7 @@ test('uw plan --json carries the stay or route for the reply with its dates and 
 
   // several stops: the route and its night split
   const trip = 'porto-lisbon';
-  assert.equal((await uw(['new', trip, '--title', 'Porto and Lisbon', '--center', '-8.8,40', '--zoom', '7', '--expect', 'Porto:3,Lisbon:4'])).code, 0);
+  assert.equal((await uw(['new', trip, '--asked', '', '--title', 'Porto and Lisbon', '--center', '-8.8,40', '--zoom', '7', '--expect', 'Porto:3,Lisbon:4'])).code, 0);
   const tdir = path.join(tmp, trip);
   fs.writeFileSync(path.join(tdir, 'data', 'stops.geojson'), JSON.stringify({ type: 'FeatureCollection', features: [
     point('porto', [-8.6110, 41.1496], { name: 'Porto', kind: 'city', nights: 3 }), point('lisbon', [-9.1393, 38.7223], { name: 'Lisbon', kind: 'city', nights: 4 })] }));

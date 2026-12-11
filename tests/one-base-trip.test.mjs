@@ -48,7 +48,7 @@ const area = Object.fromEntries(LISBON.places.map((p) => [p.id, p.area]));
 const areasOf = (d) => [...new Set(d.items.filter((it) => it.ref?.layer === 'sights').map((it) => area[it.ref.id]))];
 
 async function makeSite(name) {
-  const r = await run(['new', name, '--title', 'Lisbon in 3 days', '--center', LISBON.centre.join(','), '--zoom', '13']);
+  const r = await run(['new', name, '--asked', '', '--title', 'Lisbon in 3 days', '--center', LISBON.centre.join(','), '--zoom', '13']);
   assert.equal(r.code, 0, r.err);
   const dir = path.join(tmp, name);
   const write = (layer, feats) => fs.writeFileSync(path.join(dir, 'data', `${layer}.geojson`), JSON.stringify({ type: 'FeatureCollection', features: feats }));

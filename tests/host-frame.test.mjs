@@ -331,7 +331,7 @@ function startHost(dir, port, cwd = tmp) {
 }
 
 test('the reload Instafy sends a saved or undone site reaches every open viewer of a `uw host` map, found and checked as instafy bind serve is', async () => {
-  let r = await run(['new', 'trip', '--title', 'Trip', '--center', '121.52,25.05', '--zoom', '13', '--json']);
+  let r = await run(['new', 'trip', '--asked', '', '--title', 'Trip', '--center', '121.52,25.05', '--zoom', '13', '--json']);
   assert.equal(r.code, 0, r.err);
   const site = path.join(tmp, 'trip');
   // nothing serves it yet: the client finds no server (the runtime says no binder took the reload)
@@ -424,7 +424,7 @@ test('a folder of maps: each map takes its own reload, a map with no bound.json 
   const gallery = path.join(tmp, 'gallery');
   fs.mkdirSync(gallery);
   for (const name of ['porto', 'lisbon']) {
-    const r = await run(['new', path.join('gallery', name), '--title', name, '--center', '-8.61,41.15', '--zoom', '13']);
+    const r = await run(['new', path.join('gallery', name), '--asked', '', '--title', name, '--center', '-8.61,41.15', '--zoom', '13']);
     assert.equal(r.code, 0, r.err);
   }
   const port = await freePort();
@@ -460,7 +460,7 @@ test('a folder of maps: each map takes its own reload, a map with no bound.json 
 test('a folder of sites: a page that is not a map keeps its own binder\'s record, and nothing of uw host is written in it', async () => {
   const sitesDir = path.join(tmp, 'sites-of-a-space');
   fs.mkdirSync(sitesDir);
-  assert.equal((await run(['new', path.join('sites-of-a-space', 'trip'), '--title', 'Trip', '--center', '-8.61,41.15', '--zoom', '13'])).code, 0);
+  assert.equal((await run(['new', path.join('sites-of-a-space', 'trip'), '--asked', '', '--title', 'Trip', '--center', '-8.61,41.15', '--zoom', '13'])).code, 0);
   const page = path.join(sitesDir, 'compare');
   fs.mkdirSync(path.join(page, '.bind'), { recursive: true });
   fs.writeFileSync(path.join(page, 'index.html'), '<!doctype html><title>Compare</title>');

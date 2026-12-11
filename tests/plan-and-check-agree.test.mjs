@@ -150,7 +150,7 @@ const flat = (rel) => fs.readFileSync(path.join(SKILL, rel), 'utf8').replace(/\s
 const sightsOn = (site) => cfgOf(site).plan.days.map((d) => d.items.filter((it) => it.ref?.layer === 'sights').length);
 const ok = (r) => { assert.equal(r.code, 0, r.out + r.err); return r; };
 
-const newMap = async (site, more = []) => ok(await uw(['new', site, '--title', 'Verona', '--ask', 'What to see', '--center', VERONA.join(','), '--zoom', '13', ...more]));
+const newMap = async (site, more = []) => ok(await uw(['new', site, '--asked', '', '--title', 'Verona', '--ask', 'What to see', '--center', VERONA.join(','), '--zoom', '13', ...more]));
 /** A place to see with its own page, at a point. */
 const pin = (site, { id, name, at, stop }) => uw(['add-point', site, '--layer', 'sights', '--at', at.join(','), '--name', name, '--id', id, '--props-file', '-'],
   { input: JSON.stringify({ stop, source_url: `https://www.${id}.example/visit`, source: `${id}.example`, why: `see ${name}` }) });
@@ -169,20 +169,25 @@ const WALK = [
 ];
 
 // ---------------------------------------------------------------------------
-test('a pin clears the "not found" entry of its own id: a lookup that hung under that id lists nothing once the place is pinned there, and the check passes', async () => {
+test('a pin clears the "not found" entry of its own id: a lookup that hung under that id is never started again while it runs, and once it lists nothing the place pinned there takes the entry off; the check passes', async () => {
   const site = 'own-id';
   await newMap(site);
-  // the lookup hangs; the same place is pinned meanwhile under its id, by the name the search knows; then the first
-  // lookup is answered, with nothing
+  // the lookup hangs; the same id looked up again meanwhile (by the name the search knows) is refused at once, with
+  // nothing looked up: a lookup started again while the first ran ended "not found yet" twice
   const slow = lookUp(site, 'sights', HELD, 'cathedral');
   await heldSeen;
-  const pinned = ok(await lookUp(site, 'sights', 'Duomo di Verona, Verona', 'cathedral'));
-  assert.equal(pinned.json.chosen.name, 'Duomo di Verona');
+  const again = await lookUp(site, 'sights', 'Duomo di Verona, Verona', 'cathedral');
+  assert.equal(again.code, 2, again.out + again.err);
+  assert.equal(again.json.refused, 'still_running');
+  assert.match(again.err, /^REFUSED: the same lookup is still running on this site: uw add-point --layer sights --query "Verona Cathedral, Verona" .*\(\d+ s so far\)\. Wait for it to finish \(an exit code: write_stdin with its session\), never start it again: it pins the place or lists it as "Not found yet"\. Nothing was looked up\.$/m);
+  // the first lookup is answered, with nothing: listed as not found yet; then pinned under its id by the name the
+  // search knows, which takes the entry off
   letGo();
   const late = await slow;
   assert.equal(late.code, 2, late.out + late.err);
-  assert.equal(late.json.pinned_as, 'sights:cathedral');
-  assert.match(late.err, /^Not listed as "not found yet": sights:cathedral \("Duomo di Verona"\) is on the map under this id\. Another place than "Verona Cathedral"\? Look it up under an id of its own\.$/m);
+  assert.deepEqual(cfgOf(site).missing.map((m) => [m.name, m.id]), [['Verona Cathedral', 'cathedral']]);
+  const pinned = ok(await lookUp(site, 'sights', 'Duomo di Verona, Verona', 'cathedral'));
+  assert.equal(pinned.json.chosen.name, 'Duomo di Verona');
   assert.equal(cfgOf(site).missing, undefined, 'no entry beside its own pin');
   assert.deepEqual(layerOf(site, 'sights').map((f) => [f.properties.id, f.properties.name]), [['cathedral', 'Duomo di Verona']]);
   const v = await uw(['validate', site, '--json']);
@@ -311,7 +316,7 @@ test('a two-city trip has two days to see in each after a short ride, and the pl
   assert.deepEqual(two.json.stop_days[1].nothing_yet, [{ title: 'Sun 6 Dec · Verona → Padua', has: 2, needs: 4 }]);
   const text = ok(await planTrip(site, 'verona,padova'));
   assert.match(text.out, /^Days to see at each stop, against the nights the map expects: Verona 2 of 2 \(Fri 4 Dec, Sat 5 Dec\) · Padua 1 of 2 \(Mon 7 Dec\)\.$/m);
-  assert.ok(text.out.split('\n').includes('Sun 6 Dec, the day Padua is reached (a ride of about 1 h), has nothing to see yet, so Padua has 1 day to see of 2: it takes places once Padua has 4 with a page of their own, '
+  assert.ok(text.out.split('\n').includes('Sun 6 Dec, the day Padua is reached (a ride of about 40 min–1 h, an estimate), has nothing to see yet, so Padua has 1 day to see of 2: it takes places once Padua has 4 with a page of their own, '
     + 'two for each of its 2 days (it has 2). While the turn has time, add 2 more in Padua, each from its own page, then run this command again; else say that split in the reply ("Padua: 1 day to see, Sun 6 Dec is the ride there").'), text.out);
   assert.deepEqual(cfgOf(site).plan.after_ride, [{ day: 'Sun 6 Dec · Verona → Padua', stop: 'Padua' }]);
   const rideOf = (v) => v.json.warnings.filter((w) => / is reached after a short ride/.test(w.message)).map((w) => w.message);
@@ -323,7 +328,8 @@ test('a two-city trip has two days to see in each after a short ride, and the pl
   assert.deepEqual(rideOf(await uw(['validate', site, '--signal', '--json'])), []);
   assert.deepEqual(four.json.stop_days[1], { stop: 'padova', name: 'Padua', days: 2, expected: 2, on: ['Sun 6 Dec · Verona → Padua', 'Mon 7 Dec · Padua'], after_ride: ['Sun 6 Dec · Verona → Padua'] });
   const ride = cfgOf(site).plan.days[2];
-  assert.match(ride.items[0].text, /^🚆 Verona → Padua · about 1 h by train \(estimate from \d+ km; check the timetable\)$/);
+  // an estimate given as a range; a ride that leaves the afternoon free says when it arrives
+  assert.match(ride.items[0].text, /^🚆 Verona → Padua · about 40 min–1 h by train \(estimate from \d+ km; check the timetable\) · leave by mid-morning, arrive around 1[01]:\d\d$/);
   assert.match(ride.text, /^Travel day; night 1 of 2 in Padua\. Then: P place \d/);
   assert.match(four.json.days_for_the_reply, /Sun 6 Dec · Verona → Padua: P place \d, P place \d \| Mon 7 Dec · Padua: P place \d, P place \d$/);
   assert.equal(four.json.plan.stop_days, undefined, 'said by the command, not written to the map');
@@ -345,7 +351,7 @@ test('after a long ride the day a stop is reached is the ride\'s: the plan says 
   assert.ok(naples.ride_days[0].min > 300, JSON.stringify(naples.ride_days));
   const text = ok(await planTrip(site, 'verona,naples'));
   assert.match(text.out, /^Days to see at each stop, against the nights the map expects: Verona 2 of 2 \(Fri 4 Dec, Sat 5 Dec\) · Naples 1 of 2 \(Mon 7 Dec\)\.$/m);
-  assert.match(text.out, /^Naples has 1 of 2: Sun 6 Dec goes to a ride of about [\d.]+ h \(the day a stop is reached is one of its days only after a ride of up to 2 h\)\. Say that split in the reply \("Naples: 1 day to see, Sun 6 Dec is the ride there"\), or give it a night more when the trip's length allows\.$/m);
+  assert.match(text.out, /^Naples has 1 of 2: Sun 6 Dec goes to a ride of about [\d.]+–[\d.]+ h, an estimate \(the day a stop is reached is one of its days only when its ride, leaving by mid-morning \(10:00\), leaves the afternoon free: up to 3\.5 h\)\. Say that split in the reply \("Naples: 1 day to see, Sun 6 Dec is the ride there"\), or give it a night more when the trip's length allows\.$/m);
 });
 
 test('no day takes a third place while another has one, unless the place belongs with its own day\'s', async () => {
@@ -509,7 +515,7 @@ test('the day a stop is reached takes places only as days of two near each other
   assert.equal(counts(split)[2], 0);
   const said = report(split);
   assert.equal(said.lines[0], 'Days to see at each stop, against the nights the map expects: Verona 2 of 2 (Fri 4 Dec, Sat 5 Dec) · Padua 1 of 2 (Mon 7 Dec).');
-  assert.match(said.lines[1], /^Sun 6 Dec, the day Padua is reached \(a ride of about 1 h\), has nothing to see yet, so Padua has 1 day to see of 2: Padua's 6 places with a page of their own do not make 2 days of two near each other \(y0 and y1 lie apart from the others\)\. While the turn has time, add a place near y0 and y1, from its own page, then run this command again; else say that split in the reply \("Padua: 1 day to see, Sun 6 Dec is the ride there"\)\.$/);
+  assert.match(said.lines[1], /^Sun 6 Dec, the day Padua is reached \(a ride of about 40 min–1 h, an estimate\), has nothing to see yet, so Padua has 1 day to see of 2: Padua's 6 places with a page of their own do not make 2 days of two near each other \(y0 and y1 lie apart from the others\)\. While the turn has time, add a place near y0 and y1, from its own page, then run this command again; else say that split in the reply \("Padua: 1 day to see, Sun 6 Dec is the ride there"\)\.$/);
   // four, three a few steps apart and one a ride from them: the line names that one, never a count the stop has
   const ride = [...first, ...[[0, 0], [120, 50], [60, -80]].map(([dx, dy], i) => feat(`b${i}`, off(PADUA, dx, dy), 'padova')), feat('b3', off(PADUA, 6000, 0), 'padova')];
   const lone = report(plan(ride));
@@ -608,7 +614,7 @@ test('no hint, refusal, check or guide names --force for the plan', async () => 
 
 test('the trip guides say what a turn decides: the split of days, cite then pin then plan, a place named by its kind, a board is no sight, each short day named with the dates kept', () => {
   const itinerary = flat('reference/itinerary.md'), stops = flat('reference/several-stops.md');
-  assert.match(stops, /"N days, D in each" are D days with things to see in each city: D nights a stop \(`--expect "A:D,B:D"`\), and `uw plan` prints "Days to see at each stop"\. The day a stop is reached is one of its days after a ride of up to about 2 h \(it takes places once the stop has two with their own page for each of its days\); after a longer ride that day is the ride's, and the reply says the split as printed, never "D days in each"\./);
+  assert.match(stops, /"N days, D in each" are D days with things to see in each city: D nights a stop \(`--expect "A:D,B:D"`\), and `uw plan` prints "Days to see at each stop"\. The day a stop is reached is one of its days when its ride leaves the afternoon free \(leaving by mid-morning, a ride of up to about 3\.5 h by its sourced time or the slow end of its estimate; the leg says "arrive around <time>"\); it takes places once the stop has two with their own page for each of its days\. After a longer ride that day is the ride's, and the reply says the split as printed, never "D days in each"\./);
   assert.match(stops, /No `--sights` yet: the places to see come in Phase B, each cited \(`uw cite`\) before it is pinned, then `uw plan … --sights`; planned with `--sights` before any is pinned, every day is short and the plan is refused\./);
   assert.match(stops, /One stop per city: its station, or \(none found, step 6\) the city itself, never both\. Read each command's answer before pinning a city by hand: `uw add-point` refuses a city whose station is there, naming that stop's id\./);
   assert.match(stops, /then `uw plan … --ids <every stop> --nights …` again \(it replaces the days it wrote\)\./);

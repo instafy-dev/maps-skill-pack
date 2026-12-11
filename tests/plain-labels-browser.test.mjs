@@ -25,7 +25,7 @@ const pt = (id, c, p) => ({ type: 'Feature', geometry: { type: 'Point', coordina
 
 test('place cards and the Places list say plain words and whose map data it is', { skip: pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)', timeout: 120000 }, async () => {
   const dir = path.join(tmp, 'site');
-  const r = spawnSync(process.execPath, [UW, 'new', dir, '--title', 'Lisbon', '--center', '-9.15,38.71', '--zoom', '12'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [UW, 'new', dir, '--asked', '', '--title', 'Lisbon', '--center', '-9.15,38.71', '--zoom', '12'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const photon = 'OpenStreetMap search (Photon)';
   fs.writeFileSync(path.join(dir, 'data', 'sights.geojson'), JSON.stringify({ type: 'FeatureCollection', uw: { cmd: 'add-point' }, features: [

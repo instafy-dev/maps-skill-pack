@@ -85,7 +85,7 @@ const uw = (args, { input = null, clock = null, env: extra = {} } = {}) => new P
   p.on('close', (code) => { clearTimeout(t); let json = null; if (args.includes('--json')) { try { json = JSON.parse(out); } catch {} } resolve({ code, out, err, json }); });
 });
 const newTrip = async (site) => {
-  assert.equal((await uw(['new', site, '--title', '3 days in Seville', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', '3 days in Seville', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
   assert.equal((await uw(['add-point', site, '--layer', 'stops', '--at', CITY.join(','), '--name', 'Seville', '--kind', 'city', '--id', 'seville', '--props', '{"nights":3}'])).code, 0);
 };
 const pin = (site, s, env = {}) => uw(['add-point', site, '--layer', 'sights', '--at', s.at.join(','), '--name', s.name, '--id', s.id, '--props-file', '-'],
@@ -291,7 +291,7 @@ const pinTo = (site, layer, s, page, more = {}, env = {}) => uw(['add-point', si
 
 test('a map that is not a trip: a page two places share, or one that does not name a place, is said and taken, as uw validate judges neither', async () => {
   const site = 'cafes';
-  assert.equal((await uw(['new', site, '--title', 'Cafes in Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Cafes in Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
   const list = 'https://cafes.example.org/best-cafes', hours = 'https://cafes.example.org/opening-hours';
   read(list, 'The best cafes\nCafe Alpha roasts its own coffee.\nCafe Beta bakes the cakes.');
   read(hours, 'Opening hours\nMonday to Friday, 8 to 18.');

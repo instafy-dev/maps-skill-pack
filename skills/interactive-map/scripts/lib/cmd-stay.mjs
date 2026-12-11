@@ -14,6 +14,8 @@ import { adapterFor } from '../adapters/lib/areas.mjs';
 import { expectOf } from './expect.mjs';
 import { isAreaPin, noteStaysLookedUp, STAY_RADIUS_MAX } from './stays.mjs';
 import { cityStopTwin } from './stops.mjs';
+import { dropStopNames } from './asked.mjs';
+import { sameName } from './names.mjs';
 
 export const helps = {
   station: `station <dir> --city "<city>" [--country <name|code>] [--near lng,lat] [--layer stations] [--id <slug>] [--kind rail|hsr]
@@ -315,6 +317,15 @@ export async function station(argv) {
   const twinLine = twin ? `${layer}:${props.id} was ${city} pinned as the city itself: its station takes that pin's place, under its id (one stop per city).` : null;
   // an earlier lookup that failed listed the stop as "Not found yet" (handoff --apply's first pass): it is on the map now
   forgetMissing(site, { layer, id: props.id, name: city, query: city });
+  // the city a stop is the station of is that stop: a name of the places the person named that is the city leaves that
+  // list, and is said (a trip's own city is never a place to see)
+  const askedDropped = withSiteLock(site, () => {
+    let cfg = null;
+    try { cfg = readJSON(site.cfgPath); } catch { return null; }
+    const line = dropStopNames(cfg, [city, props.name, props.name_en, props.station_of_local, props.station_of_en]);
+    if (line) { writeJSON(site.cfgPath, cfg, { pretty: true }); site.config = cfg; }
+    return line;
+  });
   const reg = registerPoints(site, layer, { tier: 'support', style: { emoji: '🚉', color: '#475569' }, list: true });
   addAttribution(site, '© OpenStreetMap contributors (ODbL)');
   const fmt = (x, i) => `${i === idx ? '*' : ' '} ${i + 1}. ${x.name}${x.name_en && x.name_en !== x.name ? ` (${x.name_en})` : ''}${x.hsr ? ' [high-speed]' : ''} @ ${x.coord.join(',')}` +
@@ -323,7 +334,7 @@ export async function station(argv) {
   if (partialNote) console.error(partialNote);
   out.result({ ok: true, ...(partialNote ? { status: 'partial', partial: partialNote } : { status: 'ok' }), layer, file: w.rel, feature: props, coord: feat.geometry.coordinates, candidates: ranked.slice(0, 5).map((x) => ({ name: x.name, name_en: x.name_en, coord: x.coord, score: x.score, hsr: x.hsr })), registered: reg },
     [`Added ${layer}:${props.id} — ${props.emoji} ${c.name}${props.name_en ? ` (${props.name_en})` : ''} @ ${feat.geometry.coordinates.join(',')}${args.nights != null ? ` · ${args.nights} night(s)` : ''}`,
-      twinLine, farLine,
+      twinLine, farLine, askedDropped,
       ranked.length > 1 ? 'Alternatives (--pick N):' : null, ...(ranked.length > 1 ? ranked.slice(0, 5).map(fmt) : []), reg]);
   return 0;
 }
@@ -602,13 +613,23 @@ export async function stay(argv) {
   // picks left out is still in range)
   const noHotel = kinds.has('hotel') && !got.list.some((c) => wantGroup(c) && stayKind(c) === 'hotel');
   // a Latin name helps the traveller search for the place (registers often only have the Chinese one): OpenStreetMap's
-  // English name of the same lodging (the place search, ≤ 120 m away and lodging-tagged); never invented
+  // English name of the same lodging, never invented and never another's. The same object: a pick from OpenStreetMap
+  // by its own id; a register's pick by the OpenStreetMap lodging of its very name ≤ 120 m away. A pick found while
+  // Overpass was busy took the English name, and an id made from it, of another hotel 100 m away that the English
+  // search listed first
+  const LODGING_TAGS = ['tourism:hotel', 'tourism:hostel', 'tourism:guest_house', 'tourism:motel'];
   for (const c of picks) {
     if (c.name_en) continue;
     if (timeLeft() < 3000) break; // a nicety: never at the cost of the picks
     try {
-      const hits = await withCap(6000, () => geocodeSearch(c.name, { near: c.coord, limit: 3, lang: 'en', onEmpty: 'stop', tags: ['tourism:hotel', 'tourism:hostel', 'tourism:guest_house', 'tourism:motel'] }));
-      const h = hits.find((x) => haversine(x.coord, c.coord) <= 120 && /[A-Za-z]{3}/.test(x.name) && x.name !== c.name);
+      let own = c.osm_id || null;
+      if (!own) {
+        const local = await withCap(6000, () => geocodeSearch(c.name, { near: c.coord, limit: 3, onEmpty: 'stop', tags: LODGING_TAGS }));
+        own = local.find((x) => x.osm_id && haversine(x.coord, c.coord) <= 120 && sameName(x.name, c.name))?.osm_id || null;
+      }
+      if (!own) continue;
+      const hits = await withCap(6000, () => geocodeSearch(c.name, { near: c.coord, limit: 3, lang: 'en', onEmpty: 'stop', tags: LODGING_TAGS }));
+      const h = hits.find((x) => x.osm_id === own && /[A-Za-z]{3}/.test(x.name) && x.name !== c.name);
       if (h) { c.name_en = h.name; c.name_en_source = 'OpenStreetMap'; }
     } catch (e) { if (isSkip(e)) break; }
   }
@@ -664,6 +685,11 @@ export async function stay(argv) {
     addedBnb ? `  (fewer than ${max} hotels in range: B&Bs and guest houses were included)` : null,
     noHotel ? `No hotel within ${radius} m of ${toName}${got.partial ? ' in what the search could list' : ''}.` : null,
     partialNote, reg, gaveLine,
+    // a stay tagged with five stars or more is not a mid-range one: named so when the reply assumed mid-range
+    ...feats.filter(({ properties: p }) => Number(p.stars) >= 5).map(({ properties: p }) => `${p.name} is tagged ${p.stars}★ in OpenStreetMap: a reply that assumed mid-range says it is a ${p.stars}-star hotel.`),
+    // nothing here judges a place good: a page of places asked for as good ones (best, quiet …) searches once for what
+    // makes them so, with search on, and says what it used; else the reply says none was judged
+    'These are the nearest, not judged good: when the person asked for good ones (best, quiet …) and web search is on, search once for what makes them so and cite it on each pin ("why", "source_url"); else the reply says nothing judged them.',
     `Tell the user: picked by walking distance, from OpenStreetMap and public registers; no live prices or availability${noHotel ? `; no hotel was found within ${radius} m of ${toName}` : ''}.`]);
   return 0;
 }

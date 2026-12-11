@@ -30,7 +30,7 @@ const pt = (id, c, p) => ({ type: 'Feature', geometry: { type: 'Point', coordina
 
 function makeSite() {
   const dir = path.join(tmp, 'sv');
-  const made = uw(['new', dir, '--title', 'Three days in Seville', '--center', '-5.9905,37.3855', '--zoom', '13']);
+  const made = uw(['new', dir, '--asked', '', '--title', 'Three days in Seville', '--center', '-5.9905,37.3855', '--zoom', '13']);
   assert.equal(made.status, 0, made.stderr);
   const w = (f, j) => fs.writeFileSync(path.join(dir, 'data', f), JSON.stringify(j));
   w('stops.geojson', { type: 'FeatureCollection', uw: { cmd: 'add-point' }, features: [pt('seville', [-5.99534, 37.38863], { name: 'Sevilla', name_en: 'Seville', kind: 'city', nights: 2 })] });

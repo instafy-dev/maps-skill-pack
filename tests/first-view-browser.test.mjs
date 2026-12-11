@@ -44,7 +44,7 @@ const PLACES = { sight: [-8.6148, 41.1469], base: [-8.6085, 41.1478], hotel: [-8
 
 function makeSite(name) {
   const dir = path.join(tmp, name);
-  const r = spawnSync(process.execPath, [UW, 'new', dir, '--title', 'Three days in the old town', '--center', CENTRE.join(','), '--zoom', '13'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [UW, 'new', dir, '--asked', '', '--title', 'Three days in the old town', '--center', CENTRE.join(','), '--zoom', '13'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const write = (layer, feats) => fs.writeFileSync(path.join(dir, 'data', `${layer}.geojson`), JSON.stringify({ type: 'FeatureCollection', features: feats }));
   write('sights', [pt('sight', PLACES.sight, { name: 'Old bookshop', kind: 'bookshop' })]);

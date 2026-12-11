@@ -157,7 +157,7 @@ test('geocode: a small venue the first search lacks is found by the next provide
   assert.match(g.err, /^PARTIAL: place search — fallback: Main search found nothing; no address or country from Name search — data may be incomplete/m);
 
   // add-point: the point on the page carries the label too
-  assert.equal((await uw(['new', 'venue', '--title', 'Cafés', '--center', '139.70,35.66', '--zoom', '15'], env)).code, 0);
+  assert.equal((await uw(['new', 'venue', '--asked', '', '--title', 'Cafés', '--center', '139.70,35.66', '--zoom', '15'], env)).code, 0);
   const a = await uw(['add-point', 'venue', '--layer', 'cafes', '--query', 'Kissa Tanpopo', '--near', '139.70,35.66', '--json'], env);
   assert.equal(a.code, 0, a.out + a.err);
   assert.equal(a.json.status, 'partial');
@@ -203,7 +203,7 @@ test('Overpass answering 429 is asked once per mirror and command, not in rounds
   const limited = await stubServer(429);
   const state = freshState();
   try {
-    assert.equal((await uw(['new', 'limits', '--title', 'Limits', '--center', '4.8897,52.3740', '--zoom', '14'], { INSTAFY_LOOKUP_STATE: state })).code, 0);
+    assert.equal((await uw(['new', 'limits', '--asked', '', '--title', 'Limits', '--center', '4.8897,52.3740', '--zoom', '14'], { INSTAFY_LOOKUP_STATE: state })).code, 0);
     const env = { INSTAFY_LOOKUP_STATE: state, UW_OVERPASS: `${limited.url}/api/interpreter`, ...declared({ chains: { places: ['overpass'] } }) };
     const p = await uw(['places', 'limits', '--layer', 'cafes', '--kinds', 'cafe', '--near', '4.8897,52.3740', '--radius', '300', '--timeout', '60', '--json'], env);
     assert.equal(p.code, 4, p.out + p.err);
@@ -303,7 +303,7 @@ test('station: a station found by a fallback is placed as partial, never as a co
       chains: { geocode: ['main', 'names'] },
     }),
   };
-  assert.equal((await uw(['new', 'rail', '--title', 'Rail', '--center', '121.60,23.99', '--zoom', '13'], env)).code, 0);
+  assert.equal((await uw(['new', 'rail', '--asked', '', '--title', 'Rail', '--center', '121.60,23.99', '--zoom', '13'], env)).code, 0);
   const s = await uw(['station', 'rail', '--city', 'Hualien', '--near', '121.60,23.99', '--json'], env);
   assert.equal(s.code, 0, s.out + s.err);
   assert.equal(s.json.status, 'partial');
@@ -329,7 +329,7 @@ test('commands run one after another in a turn: an explicit --timeout late in th
       UW_TURN_BUDGET: undefined, INSTAFY_LOOKUP_STATE: freshState(),
       ...declared({ providers: { hang: { protocol: 'photon-search', label: 'Hanging search', base: `http://127.0.0.1:${hang.address().port}`, timeout_ms: 0 } }, chains: { geocode: ['hang'] } }),
     };
-    assert.equal((await uw(['new', 'late', '--title', 'Late', '--center', '139.70,35.66', '--zoom', '15'], env)).code, 0);
+    assert.equal((await uw(['new', 'late', '--asked', '', '--title', 'Late', '--center', '139.70,35.66', '--zoom', '15'], env)).code, 0);
     const now = Date.now();
     fs.writeFileSync(path.join(tmp, 'late', '.uwcache', 'turn.json'), JSON.stringify({ started: now - 560_000, last: now }));
     const r = await uw(['add-point', 'late', '--layer', 'cafes', '--query', 'Kissa Tanpopo', '--near', '139.70,35.66', '--timeout', '0'], env);

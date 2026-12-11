@@ -190,18 +190,18 @@ test('a stay in one place has no departure date; a trip of several stops keeps i
 
 test('case 1 ("3 days in Seville … where to stay, what to see each day"): one stop, three dated days of 2-3 sights from their own pages, stays from uw stay, no travel day and no "Days" group; validate passes', async () => {
   // the run's own list of days and stays: refused, and nothing is made
-  const listed = await uw(['new', 'sv-listed', '--title', '3 days in Seville', '--center', CITY.join(','), '--zoom', '13',
+  const listed = await uw(['new', 'sv-listed', '--asked', '', '--title', '3 days in Seville', '--center', CITY.join(','), '--zoom', '13',
     '--expect', 'Where to stay,Day 1: historic center,Day 2: Triana,Day 3: Plaza de España and parks']);
   assert.equal(listed.code, 2, listed.out + listed.err);
   assert.match(listed.err, /--expect: "Where to stay", "Day 1: historic center", "Day 2: Triana", "Day 3: Plaza de España and parks" are not stops with nights\. Name only the trip's stops with their nights \("Lisbon:3"\)\. Days and stays come from uw plan and uw stay\./);
   assert.equal(fs.existsSync(path.join(tmp, 'sv-listed')), false, 'nothing made');
 
   // reference/itinerary.md "One base": the site with its one stop and nights, the city as the stop
-  const made = await uw(['new', 'sv', '--title', '3 days in Seville', '--ask', 'Where to stay and what to see each day', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3']);
+  const made = await uw(['new', 'sv', '--asked', '', '--title', '3 days in Seville', '--ask', 'Where to stay and what to see each day', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3']);
   assert.equal(made.code, 0, made.err);
   assert.match(made.out, /Then: a trip \(Seville \(3 nights\)\): follow reference\/itinerary\.md \("One base" for days in one place\)/);
   // the same next steps with --json (the run's turn made its site with --json, and lost the pointer to the guide)
-  const asJson = await uw(['new', 'sv-json', '--title', '3 days in Seville', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3', '--json']);
+  const asJson = await uw(['new', 'sv-json', '--asked', '', '--title', '3 days in Seville', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3', '--json']);
   assert.equal(asJson.code, 0, asJson.err);
   assert.match(asJson.json.next.join('\n'), /^Next, at once: its card: \(cd sv-json && instafy preview open --title "3 days in Seville" --serve-cmd "uw host \. --port \{port\}" --start --json\)\nThen: a trip \(Seville \(3 nights\)\): follow reference\/itinerary\.md \("One base" for days in one place\)/);
   assert.deepEqual(cfgOf('sv').expect, [{ name: 'Seville', nights: 3 }]);
@@ -264,7 +264,7 @@ test('case 1 ("3 days in Seville … where to stay, what to see each day"): one 
 
 test('two towns a short ride apart are a trip: planned with a travel day, and validate passes; a city\'s pins beside another city are one stop of their own nights', async () => {
   // "2 nights in Positano, then 2 in Amalfi": two towns 10 km apart on one coast, each pinned as the town it is
-  const made = await uw(['new', 'coast', '--title', 'The Amalfi coast', '--center', '14.54,40.63', '--zoom', '11', '--expect', 'Positano:2,Amalfi:2']);
+  const made = await uw(['new', 'coast', '--asked', '', '--title', 'The Amalfi coast', '--center', '14.54,40.63', '--zoom', '11', '--expect', 'Positano:2,Amalfi:2']);
   assert.equal(made.code, 0, made.err);
   for (const [id, name, c] of [['positano', 'Positano', '14.4842,40.6281'], ['amalfi', 'Amalfi', '14.6027,40.634']]) {
     const r = await uw(['add-point', 'coast', '--layer', 'stops', '--at', c, '--name', name, '--id', id, '--kind', 'town', '--props', '{"nights":2}']);
@@ -278,7 +278,7 @@ test('two towns a short ride apart are a trip: planned with a travel day, and va
   assert.deepEqual(v.json.errors.filter((e) => /^\$\.(expect|plan)/.test(e.path)), [], JSON.stringify(v.json.errors, null, 1));
 
   // a night at a hut above a village: a trip when the request named both stops, and validate passes
-  assert.equal((await uw(['new', 'alps', '--title', 'Zermatt and the Hörnli Hut', '--center', '7.72,46.0', '--zoom', '11', '--expect', 'Zermatt:2,Hörnli Hut:1'])).code, 0);
+  assert.equal((await uw(['new', 'alps', '--asked', '', '--title', 'Zermatt and the Hörnli Hut', '--center', '7.72,46.0', '--zoom', '11', '--expect', 'Zermatt:2,Hörnli Hut:1'])).code, 0);
   for (const [id, name, c, kind, n] of [['zermatt', 'Zermatt', '7.7491,46.0207', 'village', 2], ['hornli', 'Hörnli Hut', '7.6844,45.9822', 'alpine_hut', 1]]) {
     assert.equal((await uw(['add-point', 'alps', '--layer', 'stops', '--at', c, '--name', name, '--id', id, '--kind', kind, '--props', JSON.stringify({ nights: n })])).code, 0);
   }
@@ -288,7 +288,7 @@ test('two towns a short ride apart are a trip: planned with a travel day, and va
   const v2 = await uw(['validate', 'alps', '--json']);
   assert.deepEqual(v2.json.errors.filter((e) => /^\$\.(expect|plan)/.test(e.path)), [], JSON.stringify(v2.json.errors, null, 1));
   // and with no "expect" at all, two towns are still two places
-  assert.equal((await uw(['new', 'coast3', '--title', 'The Amalfi coast', '--center', '14.54,40.63', '--zoom', '11'])).code, 0);
+  assert.equal((await uw(['new', 'coast3', '--asked', '', '--title', 'The Amalfi coast', '--center', '14.54,40.63', '--zoom', '11'])).code, 0);
   for (const [id, name, c] of [['positano', 'Positano', '14.4842,40.6281'], ['amalfi', 'Amalfi', '14.6027,40.634']]) {
     assert.equal((await uw(['add-point', 'coast3', '--layer', 'stops', '--at', c, '--name', name, '--id', id, '--kind', 'village', '--props', '{"nights":2}'])).code, 0);
   }
@@ -296,7 +296,7 @@ test('two towns a short ride apart are a trip: planned with a travel day, and va
   assert.equal(plan3.code, 0, plan3.out + plan3.err);
 
   // Seville's pins as stops, then Córdoba: those pins are one stop of their own 3 nights, and Córdoba stays
-  assert.equal((await uw(['new', 'andalusia', '--title', 'Seville and Córdoba', '--center', '-5.4,37.6', '--zoom', '8', '--expect', 'Seville:3,Córdoba:2'])).code, 0);
+  assert.equal((await uw(['new', 'andalusia', '--asked', '', '--title', 'Seville and Córdoba', '--center', '-5.4,37.6', '--zoom', '8', '--expect', 'Seville:3,Córdoba:2'])).code, 0);
   for (const [id, name, c, kind, n] of [['day1', 'Day 1 · Alcazar and cathedral', '-5.990183,37.383211', 'castle', 2], ['day2', 'Day 2 · Triana', '-6.004067,37.383452', 'suburb', 1],
     ['cordoba', 'Córdoba', '-4.7794,37.8882', 'city', 2]]) {
     assert.equal((await uw(['add-point', 'andalusia', '--layer', 'stops', '--at', c, '--name', name, '--id', id, '--kind', kind, '--props', JSON.stringify({ nights: n })])).code, 0);

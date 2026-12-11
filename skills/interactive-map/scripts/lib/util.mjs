@@ -191,9 +191,19 @@ export function clipWords(s, max) {
   const at = cut.lastIndexOf(' ');
   return `${(at >= max * 0.5 ? cut.slice(0, at) : cut).replace(/[\s.,;:·–-]+$/, '')}…`;
 }
+// Letters NFKD keeps whole (a stroke, a ligature or a letter of its own, not a letter and a combining accent): their
+// plain letters, so "Łódź" folds as "Lodz" does, as "Gdańsk" folds as "Gdansk". A map named its city "Gdańsk" and
+// OpenStreetMap's English name "Gdansk", and one compare took them for two places.
+const PLAIN_LETTER = { ł: 'l', Ł: 'L', ø: 'o', Ø: 'O', đ: 'd', Đ: 'D', ð: 'd', Ð: 'D', þ: 'th', Þ: 'Th', ß: 'ss', ẞ: 'SS', æ: 'ae', Æ: 'Ae',
+  œ: 'oe', Œ: 'Oe', ı: 'i', ħ: 'h', Ħ: 'H', ŧ: 't', Ŧ: 'T', ŀ: 'l', Ŀ: 'L', ŋ: 'ng', Ŋ: 'Ng' };
+const PLAIN_RE = new RegExp(`[${Object.keys(PLAIN_LETTER).join('')}]`, 'g');
+/** A text with its accents folded, case kept: combining accents go (NFKD), and a letter with a stroke or a ligature
+ *  is its plain letters. Pure. */
+export const foldAccents = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(PLAIN_RE, (c) => PLAIN_LETTER[c]);
+/** A name as names are compared everywhere in the pack: accents (foldAccents) and case folded. Pure. */
+export const foldName = (s) => foldAccents(s).toLowerCase();
 export function slugify(s) {
-  const base = String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+  const base = foldName(s || '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
   return base;
 }
 

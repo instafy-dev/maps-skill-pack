@@ -52,7 +52,7 @@ const RUN7 = 'calm_day_area:1,calm_night_area:3,lively_day_area:1,lively_night_a
 const RUN8 = 'calm_night:3,walk_min_mrt:2,cafes_10min:1,lively_night_blocks:0';
 
 async function site(name, patch = {}) {
-  assert.equal((await uw(['new', name, '--title', 'Which hotel?', '--center', '121.52,25.056', '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', name, '--asked', '', '--title', 'Which hotel?', '--center', '121.52,25.056', '--zoom', '14'])).code, 0);
   const features = Object.entries(HOTELS).map(([id, { c, ...p }]) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: { id, kind: 'hotel', ...p, ...(patch[id] || {}) } }));
   fs.writeFileSync(file(name, 'data/hotels.geojson'), JSON.stringify({ type: 'FeatureCollection', features }));
   fs.writeFileSync(file(name, 'data/metrics.json'), JSON.stringify({ metrics: METRICS }));

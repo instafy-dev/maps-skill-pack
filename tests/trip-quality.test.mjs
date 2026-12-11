@@ -79,7 +79,7 @@ test('the base is the researched hotel, with its reason and link; the plan print
 
 test('validate warns on a mostly empty plan and checks time_hint', () => {
   const dir = path.join(tmp, 'site');
-  const r = spawnSync(process.execPath, [UW, 'new', dir, '--title', 'Trip', '--center', '-8.6,41.1', '--zoom', '7'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [UW, 'new', dir, '--asked', '', '--title', 'Trip', '--center', '-8.6,41.1', '--zoom', '7'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const cfgPath = path.join(dir, 'map.config.json');
   const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
@@ -166,7 +166,7 @@ test('handoff re-reads cited pages: a place its page does not name loses that so
 
 test('legs keep a sourced range as a range', () => {
   const dir = path.join(tmp, 'legs');
-  assert.equal(spawnSync(process.execPath, [UW, 'new', dir, '--title', 'Trip', '--center', '121,23.5', '--zoom', '7'], { encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync(process.execPath, [UW, 'new', dir, '--asked', '', '--title', 'Trip', '--center', '121,23.5', '--zoom', '7'], { encoding: 'utf8' }).status, 0);
   const pt = (id, c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: { id, name: id, kind: 'train_station' } });
   fs.writeFileSync(path.join(dir, 'data', 'stations.geojson'), JSON.stringify({ type: 'FeatureCollection', uw: { cmd: 'station' }, features: [pt('taitung', [121.122, 22.793]), pt('kaohsiung', [120.302, 22.639])] }));
   const r = spawnSync(process.execPath, [UW, 'legs', dir, '--layer', 'trip', '--stops', 'stations:taitung,stations:kaohsiung', '--modes', 'train',

@@ -48,7 +48,7 @@ test('the day texts uw plan writes are its own, not unsourced claims', () => {
 });
 
 test('validate leaves plan texts alone and flags an item that copies a day text', async () => {
-  assert.equal((await uw(['new', 'fu', '--title', 'Follow-ups', '--center', '10,50', '--zoom', '12'])).code, 0);
+  assert.equal((await uw(['new', 'fu', '--asked', '', '--title', 'Follow-ups', '--center', '10,50', '--zoom', '12'])).code, 0);
   const cfgPath = path.join(tmp, 'fu', 'map.config.json');
   const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
   cfg.plan = { days: [

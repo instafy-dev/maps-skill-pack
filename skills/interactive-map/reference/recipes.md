@@ -10,7 +10,7 @@ service is busy: the map stays valid; re-run the same `question` command after e
 ```sh
 # Phase A
 uw geocode "Datong District, Taipei"                    # → 121.515514,25.065986
-uw new S --title "Which Taipei hotel?" --center 121.515514,25.065986 --zoom 13
+uw new S --title "Which Taipei hotel?" --asked "Via Hotel Loft, Lore Hotel" --center 121.515514,25.065986 --zoom 13
 uw add-point S --layer hotels --query "Via Hotel Loft, Taipei" --near 121.515514,25.065986 --id via-loft
 uw add-point S --layer hotels --query "Lore Hotel, Taipei" --near 121.515514,25.065986 --id lore
 #   not in OSM: found in Taiwan's lodging register (樂爾公寓, licence 臺北市旅館166號); registers "hotels" (tier option)

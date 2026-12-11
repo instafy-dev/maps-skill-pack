@@ -8,12 +8,12 @@ import { chainOf, resolveProvider } from './lookup.mjs';
 import { STARTER_DIR, ensureGitignore, openSite, loadLayer, listLayerIds, withSiteLock } from './site.mjs';
 import { loadPlaywright, launchChromium } from './cmd-serve.mjs';
 import { parseStops, describeItems } from './expect.mjs';
-import { parseAsked } from './asked.mjs';
+import { parseAsked, withoutStops, droppedStopsLine } from './asked.mjs';
 import { findSpaceCheckout } from './save-owner.mjs';
 
 export const helps = {
-  newSite: `new <dir> [--title "Where to stay in Taipei"] [--subtitle "…"] [--ask "Which hotel for 3 nights?"] [--center lng,lat] [--zoom 14]
-      [--lang en|sv] [--expect "<stop>:<nights>,…"] [--asked "<place>, …"] [--force] [--json]
+  newSite: `new <dir> --asked "<place>, …" [--title "Where to stay in Taipei"] [--subtitle "…"] [--ask "Which hotel for 3 nights?"]
+      [--center lng,lat] [--zoom 14] [--lang en|sv] [--expect "<stop>:<nights>,…"] [--force] [--json]
   Copies the starter (index.html, map.config.json, style.json, custom.js, data/, engine/) into <dir>, sets title and view
   (bounds are derived from --center + --zoom) and writes a .gitignore (.uwcache/ and the working snapshots, keeping
   snapshots/mobile.png, desktop.png and thumb.png for a gallery). Refuses a non-empty
@@ -25,11 +25,15 @@ export const helps = {
   --expect "…"  a trip's stops with their nights ("Lisbon:3" for 3 days in Lisbon; "Porto:3,Lisbon:4"), kept as
              "expect": uw validate fails while one is not on the map (or, with a plan, in no day), and until the map
              has its plan. Anything else is refused: days come from uw plan, stays from uw stay.
-  --asked "…"  the places the person's message names by their own name ("Wawel Castle, Kazimierz Synagogue"; never an
-             area it names, which is a day's theme, nor a kind: "the cathedral"), kept as "asked": uw validate fails
-             while one is neither on the map (a pin of any layer by one of its names) nor listed as "Not found yet",
-             naming the add-point to run, and in this turn a mark "asked": true goes only on one of them (a later
-             turn's place the person names joins the list).`,
+  --asked "…"  always given (--asked "" when the message names no place), so the turn decides what the message names:
+             the places it names by their own name ("Wawel Castle, Kazimierz Synagogue"; never an area it names,
+             which is a day's theme, nor a kind: "the cathedral", nor the map's own city, a trip's or a page's: a name
+             that is one of the --expect stops is dropped, and said: the stop is that place), kept as "asked": uw
+             validate fails while one is neither on the map (a pin of any layer by one of its names; names compare with
+             case and accents folded) nor listed as "Not found yet", naming the add-point to run, and in this turn a
+             mark "asked": true goes only on one of them (a later turn's place the person names joins the list).
+             Refused without it. A list that holds a name it should not is made again at once: the same uw new with
+             --asked without it (a map with nothing on it yet, no layer and no data, is made again as it is asked).`,
   fit: `fit <dir> [--layers hotels,day1] [--pad 0.12] [--max-zoom 16] [--json]
   Sets view.center, view.zoom and view.bounds in map.config.json to frame the data. A find-place question frames its
   lettered top N (ranked like the engine) plus the hand-picked layers. Default: the hand-picked layers
@@ -56,6 +60,19 @@ function copyTree(src, dst, { overwrite = true } = {}) {
     else if (e.isFile()) { if (overwrite || !exists(d)) { fs.copyFileSync(s, d); n++; } }
   }
   return n;
+}
+/** A map `uw new` made with nothing on it yet: the starter's files only, no layer and no data. `uw new` makes it again
+ *  as it is asked (no --force): a list of the places named that held the map's own city, an area or a kind is put
+ *  right at once, before anything is pinned. */
+function blankMap(dir) {
+  try {
+    const cfg = readJSON(path.join(dir, 'map.config.json'));
+    if (!Array.isArray(cfg?.layers) || cfg.layers.length || cfg.plan || cfg.question) return false;
+    const starter = new Set(fs.readdirSync(STARTER_DIR));
+    if (fs.readdirSync(dir).some((f) => !SKIP.has(f) && f !== '.gitignore' && !starter.has(f))) return false;
+    const data = path.join(dir, 'data');
+    return !exists(data) || fs.readdirSync(data).every((f) => f === '.gitkeep' || SKIP.has(f));
+  } catch { return false; }
 }
 function listFiles(d, base = d) {
   if (!exists(d)) return [];
@@ -105,8 +122,16 @@ export async function newSite(argv) {
   if (args.help) return console.log(helps.newSite);
   // a trip's stops with nights (refused before anything is made: a day or a stay listed here became a pin, then a stop)
   const trip = parseStops(args.expect);
-  // the places the person named, by their own names: each is pinned or listed as not found yet (asked.mjs)
-  const named = parseAsked(args.asked);
+  // the places the person named, by their own names: each is pinned or listed as not found yet (asked.mjs). Always
+  // given, so the turn decides what the message names: a map made without it kept none, and the castle its message
+  // named had no mark. A name that is one of the trip's stops is that stop, never a place to see (a map kept its city
+  // as a place the person named and failed its check against its own stop for the rest of the turn)
+  if (args.asked === undefined && !args.help) {
+    throw new UsageError('new needs --asked "<place>, …": the places the person\'s message names by their own name '
+      + '(never an area it names, a kind such as "the cathedral", or the map\'s own city), or --asked "" when it names none. '
+      + 'Run the same command again with it.');
+  }
+  const { kept: named, dropped: droppedStops } = withoutStops(parseAsked(args.asked), trip.map((e) => e.name));
   const out = makeOut(args);
   checkStarter();
   const dir = path.resolve(args._[0]);
@@ -125,7 +150,7 @@ export async function newSite(argv) {
   if (exists(dir)) {
     if (!fs.statSync(dir).isDirectory()) throw new UserError(`"${args._[0]}" exists and is a file`);
     const existing = fs.readdirSync(dir).filter((f) => !SKIP.has(f) && f !== '.gitignore');
-    if (existing.length && !args.force)
+    if (existing.length && !args.force && !blankMap(dir))
       throw new UserError(`"${args._[0]}" is not empty (${existing.slice(0, 5).join(', ')}${existing.length > 5 ? ', …' : ''}). Use another directory, or --force to copy the starter over it (your other files stay).`);
   }
   const userCfg = path.join(dir, 'map.config.json');
@@ -169,13 +194,21 @@ export async function newSite(argv) {
         // the options are what the person or a page names: a map of hotels "in" an area once pinned four the turn knew,
         // two of them other hotels than it named
         + `Each option is one the person or a page you read names, never one from memory; places to stay when none is named: uw stay ${rel} --near <lng,lat> --near-label "<the area>" --layer <options>.`,
-    // the places the person named come first, each in a command of its own: a pin joined to a refused page with && never ran
-    named.length ? `The places the person named (kept; uw validate fails while one is neither pinned nor listed as not found yet): ${named.map((a) => a.name).join(', ')}. Pin each first, each in a command of its own (never after && behind uw cite: a refused page skips it), with "asked":true in its props.` : null,
+    // the places the person named come first, each in a command of its own: a pin joined to a refused page with && never ran.
+    // Only places by their own names: a list that held the map's own city failed its check, and the turn pinned the city
+    // as a sight to pass it; nothing but this command makes the list, so a wrong one is made again at once
+    named.length ? `The places the person named (kept; uw validate fails while one is neither pinned nor listed as not found yet): ${named.map((a) => a.name).join(', ')}. Pin each first, each in a command of its own (never after && behind uw cite: a refused page skips it), with "asked":true in its props. `
+      + `Each is a place to see or stay at by its own name, never the ${trip.length ? 'trip' : 'page'}'s own city, an area the message names or a kind ("the cathedral"): if one is, run this uw new again at once with --asked without it (a map with nothing on it yet is made again).` : null,
+    // a page of places asked for as good ones: what made them so, from a page, or said that nothing judged them (a page of
+    // "good" hotels with search on searched nothing, and its pins were the nearest)
+    trip.length ? null : 'Asked for good ones (best, quiet …)? With web search on, search once for what makes them so and cite it on each pick ("why", "source_url"); else the reply says nothing judged them good.',
   ].filter(Boolean);
   // --json keeps the next steps: a turn that made its trip's site with --json never saw the pointer to the trip guide
-  out.result({ ok: true, dir, files: n, title: cfg.title, view: cfg.view, next }, [
+  const dropLine = droppedStopsLine(droppedStops);
+  out.result({ ok: true, dir, files: n, title: cfg.title, view: cfg.view, asked: named.map((a) => a.name), ...(droppedStops.length ? { asked_dropped: droppedStops, asked_dropped_line: dropLine } : {}), next }, [
     `Created ${rel} (${n} files) — "${cfg.title}"${center ? ` centred on ${center.join(',')} @ z${cfg.view.zoom}` : ''}.`,
     center ? null : 'No --center given: set view.center/zoom/bounds in map.config.json (validate will remind you).',
+    dropLine,
     ...next,
   ]);
 }

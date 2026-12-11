@@ -119,7 +119,7 @@ const ok = (r, what) => assert.equal(r.code, 0, `${what}: ${r.out}${r.err}`);
  *  with a note no page said, six sights from their own pages, and the plan. `stop`: the stop's id; `area`: the area's
  *  props (its "stop" too). */
 async function runsMap(site, { stop = 'seville', area = { stop, note: 'Recommended base area for first-time visitors; historic centre location.' } } = {}) {
-  ok(await uw(['new', site, '--title', 'Three days in Seville', '--ask', 'Where to stay and what to see each day', '--center', SANTA_CRUZ.join(','), '--zoom', '13']), 'new');
+  ok(await uw(['new', site, '--asked', '', '--title', 'Three days in Seville', '--ask', 'Where to stay and what to see each day', '--center', SANTA_CRUZ.join(','), '--zoom', '13']), 'new');
   ok(await uw(['add-point', site, '--layer', 'stops', '--query', 'Seville', '--country', 'ES', '--kind', 'city', '--id', stop, '--props', '{"nights":3}']), 'the stop');
   ok(await uw(['add-point', site, '--layer', 'stays', '--query', 'Santa Cruz, Seville', '--near', SANTA_CRUZ.join(','), '--id', 'santa-cruz-area', '--kind', 'area', '--props-file', '-'],
     { input: JSON.stringify(area) }), 'the area');
@@ -135,7 +135,7 @@ const stayCmd = (fix) => fix.match(/^uw (stay [^(]+?) \(/)[1].split(' ');
 const staysError = (v) => v.json.errors.find((e) => /^places to stay:/.test(e.message));
 /** A small one-stop trip for the stays checks: the city (2 nights) and what is pinned in its stays layer. */
 async function smallTrip(site, pins) {
-  ok(await uw(['new', site, '--title', 'Seville', '--center', SANTA_CRUZ.join(','), '--zoom', '13']), 'new');
+  ok(await uw(['new', site, '--asked', '', '--title', 'Seville', '--center', SANTA_CRUZ.join(','), '--zoom', '13']), 'new');
   ok(await uw(['add-point', site, '--layer', 'stops', '--query', 'Seville', '--country', 'ES', '--kind', 'city', '--id', 'seville', '--props', '{"nights":2}']), 'stop');
   for (const p of pins) {
     ok(await uw(['add-point', site, '--layer', 'stays', '--at', p.c.join(','), '--name', p.name, '--kind', p.kind, '--id', p.id, '--props-file', '-'], { input: JSON.stringify(p.props) }), p.name);
@@ -182,7 +182,7 @@ test('validate: a trip made without --expect fails while its only stay is an are
 
 test('validate: with a list of places to stay the trip passes; an area stays the recommendation once uw stay found none, its note from a page uw cite read', async () => {
   // a list of places to stay, pinned by hand for the stop (a person's own picks): nothing to look up
-  ok(await uw(['new', 'picks', '--title', 'Seville', '--center', SANTA_CRUZ.join(','), '--zoom', '13']), 'new');
+  ok(await uw(['new', 'picks', '--asked', '', '--title', 'Seville', '--center', SANTA_CRUZ.join(','), '--zoom', '13']), 'new');
   ok(await uw(['add-point', 'picks', '--layer', 'stops', '--query', 'Seville', '--country', 'ES', '--kind', 'city', '--id', 'seville', '--props', '{"nights":2}']), 'stop');
   for (const [i, h] of LODGING.entries()) {
     ok(await uw(['add-point', 'picks', '--layer', 'stays', '--at', h.c.join(','), '--name', h.tags.name, '--kind', 'hotel', '--id', `h${i}`, '--props', '{"stop":"seville"}']), h.tags.name);
@@ -194,7 +194,7 @@ test('validate: with a list of places to stay the trip passes; an area stays the
   assert.ok(![...listed.json.errors, ...listed.json.warnings].some((m) => /places to stay|says why to stay/.test(m.message)), JSON.stringify(listed.json, null, 1));
 
   // a town with no lodging in reach: uw stay looked, found none, and the area to stay in is the recommendation
-  ok(await uw(['new', 'cm', '--title', 'Carmona', '--center', CARMONA.join(','), '--zoom', '13']), 'new');
+  ok(await uw(['new', 'cm', '--asked', '', '--title', 'Carmona', '--center', CARMONA.join(','), '--zoom', '13']), 'new');
   ok(await uw(['add-point', 'cm', '--layer', 'stops', '--query', 'Carmona', '--country', 'ES', '--kind', 'town', '--id', 'carmona', '--props', '{"nights":2}']), 'stop');
   ok(await uw(['add-point', 'cm', '--layer', 'stays', '--at', CARMONA.join(','), '--name', 'Old town', '--kind', 'area', '--id', 'old-town', '--props-file', '-'],
     { input: JSON.stringify({ stop: 'carmona', note: 'Area to stay in: inside the old walls.' }) }), 'the area');
@@ -241,7 +241,7 @@ test('validate: a later turn keeps the map it finds (an area pinned in an earlie
   assert.ok(v.json.warnings.some((w) => /^places to stay: Seville \(3 nights\) has only the area Santa Cruz to stay in/.test(w.message)), JSON.stringify(v.json.warnings, null, 1));
   assert.ok(v.json.warnings.some((w) => /^the area Santa Cruz \(stays:santa-cruz-area\) says why to stay there/.test(w.message)), JSON.stringify(v.json.warnings, null, 1));
   // no plan: a trip, with or without "expect"
-  ok(await uw(['new', 'noplan', '--title', 'Seville', '--center', SANTA_CRUZ.join(','), '--zoom', '13']), 'new');
+  ok(await uw(['new', 'noplan', '--asked', '', '--title', 'Seville', '--center', SANTA_CRUZ.join(','), '--zoom', '13']), 'new');
   ok(await uw(['add-point', 'noplan', '--layer', 'stops', '--query', 'Seville', '--country', 'ES', '--kind', 'city', '--id', 'seville', '--props', '{"nights":3}']), 'stop');
   const n = await uw(['validate', 'noplan', '--json']);
   const plan = n.json.errors.find((e) => e.path === '$.plan');
@@ -468,7 +468,7 @@ test('validate: a hosted turn is one turn, also when a long read between command
 // person's; a page nobody read in this turn is not judged), so the map still loads as it was.
 test('an old map, one sight a day and a page no uw cite read, still passes uw validate in a later turn and takes a day\'s note', async () => {
   const site = 'older';
-  ok(await uw(['new', site, '--title', 'Three days in Seville', '--center', SANTA_CRUZ.join(','), '--zoom', '13']), 'new');
+  ok(await uw(['new', site, '--asked', '', '--title', 'Three days in Seville', '--center', SANTA_CRUZ.join(','), '--zoom', '13']), 'new');
   ok(await uw(['add-point', site, '--layer', 'stops', '--query', 'Seville', '--country', 'ES', '--kind', 'city', '--id', 'seville', '--props', '{"nights":3}']), 'the stop');
   ok(await uw(['stay', site, '--near', SANTA_CRUZ.join(','), '--near-label', 'Santa Cruz', '--stop', 'seville', '--kinds', 'hotel']), 'stays');
   // as the older pack left it: three sights, the third citing a page nobody read, and the days planned one sight each

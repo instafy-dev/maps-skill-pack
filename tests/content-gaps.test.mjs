@@ -114,7 +114,7 @@ const uw = (args, extra = {}) => new Promise((resolve) => {
 const readFC = (site, layer) => JSON.parse(fs.readFileSync(path.join(tmp, site, 'data', `${layer}.geojson`), 'utf8'));
 const cfgOf = (site) => JSON.parse(fs.readFileSync(path.join(tmp, site, 'map.config.json'), 'utf8'));
 async function newSite(name) {
-  assert.equal((await uw(['new', name, '--title', 'Rail', '--center', '121.4,23.7', '--zoom', '7'])).code, 0);
+  assert.equal((await uw(['new', name, '--asked', '', '--title', 'Rail', '--center', '121.4,23.7', '--zoom', '7'])).code, 0);
   for (const [id, c] of Object.entries({ a: LINE[0], b: LINE[30] })) assert.equal((await uw(['add-point', name, '--layer', 'stops', '--at', c.join(','), '--name', id.toUpperCase(), '--id', id])).code, 0);
 }
 
@@ -245,7 +245,7 @@ test('a day text keeps whole places within 140 characters, the first with its re
 });
 
 test('uw plan --sights takes several layers; validate flags a "Day in …" text on a day with sourced places', async () => {
-  assert.equal((await uw(['new', 'days', '--title', 'Days', '--center', '-8.9,40', '--zoom', '6'])).code, 0);
+  assert.equal((await uw(['new', 'days', '--asked', '', '--title', 'Days', '--center', '-8.9,40', '--zoom', '6'])).code, 0);
   for (const [id, c] of Object.entries({ porto: PORTO, lisbon: LISBON })) assert.equal((await uw(['add-point', 'days', '--layer', 'stations', '--at', c.join(','), '--name', id, '--id', id])).code, 0);
   // pinned with every cache off, so nothing uw cite read is judged (with it on, add-point takes only a page uw cite read)
   const off = { UW_NO_CACHE: '1' };
@@ -345,7 +345,7 @@ test('uw handoff prints the checked prices for the builder', async () => {
 
 test('a capital mapped as its own province is still found: its station, and a place (never a shop) when no station is', async () => {
   // the map's first view is central Japan, 212 km from Tokyo (the rehearsal's uw new --center)
-  assert.equal((await uw(['new', 'jp', '--title', 'Japan', '--center', '137.5,35.2', '--zoom', '7'])).code, 0);
+  assert.equal((await uw(['new', 'jp', '--asked', '', '--title', 'Japan', '--center', '137.5,35.2', '--zoom', '7'])).code, 0);
   const st = await uw(['station', 'jp', '--city', 'Tokyo', '--country', 'Japan', '--id', 'tokyo', '--nights', '3']);
   assert.equal(st.code, 0, st.out + st.err);
   assert.match(st.out + st.err, /City centre: 東京都/);

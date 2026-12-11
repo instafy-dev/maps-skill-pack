@@ -3,9 +3,9 @@
 // listed three stops for two, and the check asked for places to stay at the one no day used. `uw add-point` and `uw
 // station` keep one: the city pinned beside its station is refused, naming the stop that is there; a station found for
 // a city pinned as itself takes that pin's place, under its id. Pure: no network, no files.
-import { haversine } from './util.mjs';
+import { haversine, foldName } from './util.mjs';
 
-const fold = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const fold = (s) => foldName(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const CITY_KIND = /^(city|town|village|hamlet|municipality|suburb|borough|island)$/i;
 const pointOf = (f) => (f?.geometry?.type === 'Point' && Array.isArray(f.geometry.coordinates) ? f.geometry.coordinates : null);
 /** A stop that is the city itself: a place by its kind, or pinned where no station was found ("no_station"). */

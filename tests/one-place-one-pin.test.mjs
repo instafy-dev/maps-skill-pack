@@ -106,7 +106,7 @@ const uw = (args, { input = null, clock = null, cache = CACHE, env: extra = {} }
 /** A host turn of ten minutes with `usedS` seconds used (the pack keeps two minutes of it for the reply). */
 const hostClock = (usedS) => ({ started: new Date(Date.now() - usedS * 1000).toISOString(), deadline: new Date(Date.now() + (600 - usedS) * 1000).toISOString() });
 const newTrip = async (site) => {
-  assert.equal((await uw(['new', site, '--title', '3 days in Seville', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', '3 days in Seville', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
   assert.equal((await uw(['add-point', site, '--layer', 'stops', '--at', CITY.join(','), '--name', 'Seville', '--kind', 'city', '--id', 'seville', '--props', '{"nights":3}'])).code, 0);
 };
 const page = (url) => ({ stop: 'seville', source_url: url, source: new URL(url).hostname.replace(/^www\./, '') });
@@ -198,7 +198,7 @@ test('add-point again under a place\'s own id after the days were planned: its i
 
 test('uw cite --grep exits 2 when no line matches, and an address that is not a page (an image) exits 2 too', async () => {
   const site = 'cites';
-  assert.equal((await uw(['new', site, '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
   // the page does not say it: not the source for it
   const none = await uw(['cite', `${mock.url}/en/city-routes/`, '--grep', 'Plaza de España']);
   assert.equal(none.code, 2, none.out + none.err);

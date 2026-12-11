@@ -46,7 +46,8 @@ function photonAnswer(q, lang, tags) {
   if (q === 'Tainan' && placeTags) return [pt('臺南市', T.centre, { key: 'place', value: 'city', id: 901, type: 'R' })];
   if (q === 'Tainan' && stationTags) return [pt(en ? 'Tainan' : '臺南', T.tra, { id: 10 }), pt(en ? 'Tainan' : '台南', T.hsr, { id: 11 })];
   if (q === '高鐵台南' && !tags.length) return [pt('高鐵台南站', T.hsrBus, { key: 'highway', value: 'bus_stop', id: 12 })];
-  if (lodging && q === '阿爾法飯店' && en) return [pt('Alpha Hotel', east(150), { key: 'tourism', value: 'hotel', id: 77 })];
+  // the hotel's English name is that same object's (OpenStreetMap keeps the register's name as its own name)
+  if (lodging && q === '阿爾法飯店') return [pt(en ? 'Alpha Hotel' : '阿爾法飯店', east(150), { key: 'tourism', value: 'hotel', id: 77 })];
   return [];
 }
 const AMS = [4.9005, 52.3789];
@@ -159,7 +160,7 @@ after(() => { mock?.server.closeAllConnections?.(); mock?.server.close(); fs.rmS
 // ---------------------------------------------------------------------------
 // uw new --ask
 test('new --ask is accepted and becomes the question\'s ask when question gets no --ask', async () => {
-  const r = await uw(['new', 'ask-site', '--title', 'Taiwan trip', '--ask', 'Two weeks by train: where to stay?', '--center', '121.5,25.0', '--zoom', '7']);
+  const r = await uw(['new', 'ask-site', '--asked', '', '--title', 'Taiwan trip', '--ask', 'Two weeks by train: where to stay?', '--center', '121.5,25.0', '--zoom', '7']);
   assert.equal(r.code, 0, r.err); // before: "unknown flag --ask for new"
   assert.equal(cfgOf('ask-site').description, 'Two weeks by train: where to stay?');
   assert.equal((await uw(['add-point', 'ask-site', '--layer', 'stops', '--at', '121.52,25.05', '--name', 'Taipei', '--id', 'taipei'])).code, 0);
@@ -168,7 +169,7 @@ test('new --ask is accepted and becomes the question\'s ask when question gets n
   const q = await uw(['question', 'ask-site', '--kind', 'plan-route', '--options', 'stops', '--force']);
   assert.equal(q.code, 0, q.err);
   assert.equal(cfgOf('ask-site').question.ask, 'Two weeks by train: where to stay?');
-  assert.equal((await uw(['new', 'ask-empty', '--ask', ''])).code, 2);
+  assert.equal((await uw(['new', 'ask-empty', '--asked', '', '--ask', ''])).code, 2);
 });
 
 // ---------------------------------------------------------------------------
@@ -187,7 +188,7 @@ test('rankStations: the city-named station wins; a high-speed station is marked 
 });
 
 test('station: finds the city centre itself, takes only railway stations (not the weather station) and sets nights', async () => {
-  assert.equal((await uw(['new', 'st', '--title', 'Trip', '--center', '121.0,23.8', '--zoom', '7'])).code, 0);
+  assert.equal((await uw(['new', 'st', '--asked', '', '--title', 'Trip', '--center', '121.0,23.8', '--zoom', '7'])).code, 0);
   const r = await uw(['station', 'st', '--city', 'Hualien', '--nights', '2', '--json']);
   assert.equal(r.code, 0, r.err);
   const f = byId(readFC('st', 'stations')).hualien;
@@ -215,7 +216,7 @@ test('station: finds the city centre itself, takes only railway stations (not th
 });
 
 test('station --kind hsr: a station with the plain city name is recognised as high-speed by an HSR-named object next to it', async () => {
-  assert.equal((await uw(['new', 'hsr', '--title', 'Trip', '--center', '120.3,23.0', '--zoom', '8'])).code, 0);
+  assert.equal((await uw(['new', 'hsr', '--asked', '', '--title', 'Trip', '--center', '120.3,23.0', '--zoom', '8'])).code, 0);
   assert.equal((await uw(['station', 'hsr', '--city', 'Tainan', '--nights', '2'])).code, 0);
   const r = await uw(['station', 'hsr', '--city', 'Tainan', '--kind', 'hsr', '--id', 'tainan-hsr', '--nights', '0', '--json']);
   assert.equal(r.code, 0, r.err);
@@ -250,7 +251,7 @@ test('rankStays: walk time ranks, B&Bs and tiny places pay a penalty, one pick p
 });
 
 test('stay (Taiwan): register lodging by routed walk to the station, closed listings out, reasons, English name from OSM, per-stop reruns', async () => {
-  assert.equal((await uw(['new', 'tw', '--title', 'Taipei', '--center', S.join(','), '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', 'tw', '--asked', '', '--title', 'Taipei', '--center', S.join(','), '--zoom', '14'])).code, 0);
   assert.equal((await uw(['add-point', 'tw', '--layer', 'stations', '--at', S.join(','), '--name', 'Shuanglian', '--id', 'sl'])).code, 0);
   const r = await uw(['stay', 'tw', '--near', 'stations:sl', '--json']);
   assert.equal(r.code, 0, r.err);
@@ -297,7 +298,7 @@ test('stay (Taiwan): register lodging by routed walk to the station, closed list
 });
 
 test('stay (elsewhere): OpenStreetMap lodging; Photon stands in when Overpass is busy (marked partial)', async () => {
-  assert.equal((await uw(['new', 'ams', '--title', 'Amsterdam', '--center', AMS.join(','), '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', 'ams', '--asked', '', '--title', 'Amsterdam', '--center', AMS.join(','), '--zoom', '14'])).code, 0);
   assert.equal((await uw(['add-point', 'ams', '--layer', 'stations', '--at', AMS.join(','), '--name', 'Amsterdam Centraal', '--id', 'cs'])).code, 0);
   const r = await uw(['stay', 'ams', '--near', 'stations:cs', '--json']);
   assert.equal(r.code, 0, r.err);
@@ -317,7 +318,7 @@ test('stay (elsewhere): OpenStreetMap lodging; Photon stands in when Overpass is
 });
 
 test('stay keeps a hotel with the hostels, or says it found none', async () => {
-  assert.equal((await uw(['new', 'lx', '--title', 'Lisbon', '--center', LX.join(','), '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', 'lx', '--asked', '', '--title', 'Lisbon', '--center', LX.join(','), '--zoom', '14'])).code, 0);
   const r = await uw(['stay', 'lx', '--near', LX.join(','), '--near-label', 'Baixa', '--stop', 'lisboa', '--json']);
   assert.equal(r.code, 0, r.err);
   const kinds = r.json.picks.map((p) => p.kind);
@@ -371,7 +372,7 @@ test('a hotel in range is a pick whatever the other picks are, and never called 
 // minutes (its limit), the turn ended with all three still running, and the map had no places to stay. It now answers
 // within its own limit (30 s) with what the place search found, or says plainly that it found none.
 test('Overpass never answers: uw stay answers within its 30 s with the place search\'s picks, hotels and hostels both', { timeout: 120000 }, async () => {
-  assert.equal((await uw(['new', 'lxb', '--title', 'Lisbon', '--center', LX.join(','), '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', 'lxb', '--asked', '', '--title', 'Lisbon', '--center', LX.join(','), '--zoom', '14'])).code, 0);
   const hang = { UW_OVERPASS: mock.url + '/hang/api/interpreter' };
   const near = ['--near', LX.join(','), '--near-label', 'Baixa'];
   const [hotels, hostels] = await Promise.all([
@@ -392,7 +393,7 @@ test('Overpass never answers: uw stay answers within its 30 s with the place sea
 });
 
 test('nothing answers in time: uw stay says plainly it found none, within its limit, and how to try again', { timeout: 60000 }, async () => {
-  assert.equal((await uw(['new', 'lxn', '--title', 'Lisbon', '--center', LX.join(','), '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', 'lxn', '--asked', '', '--title', 'Lisbon', '--center', LX.join(','), '--zoom', '14'])).code, 0);
   const env = { UW_OVERPASS: mock.url + '/hang/api/interpreter', UW_PHOTON: mock.url + '/hang' };
   const args = ['stay', 'lxn', '--near', LX.join(','), '--near-label', 'Baixa', '--stop', 'baixa', '--timeout', '10'];
   const r = await uw(args, env);
@@ -413,7 +414,7 @@ test('a lodging register that cannot answer in time gives way to OpenStreetMap, 
   // a first download of the register on a slow link (no cached copy); the preload holds every register request open
   const cold = path.join(tmp, 'cold-cache');
   const env = { UW_CACHE: cold };
-  assert.equal((await uw(['new', 'twc', '--title', 'Taipei', '--center', S.join(','), '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', 'twc', '--asked', '', '--title', 'Taipei', '--center', S.join(','), '--zoom', '14'])).code, 0);
   assert.equal((await uw(['add-point', 'twc', '--layer', 'stations', '--at', S.join(','), '--name', 'Shuanglian', '--id', 'sl'])).code, 0);
   const r = await uw(['stay', 'twc', '--near', 'stations:sl', '--json'], env, { node: ['--import', pathToFileURL(path.join(HERE, 'hang-register-fetch.mjs')).href] });
   assert.equal(r.code, 0, r.out + r.err);
@@ -455,7 +456,7 @@ test('rail graph: paths follow the track, through T-junctions with no shared ver
 });
 
 test('legs --follow: train legs on the rail track, hsr legs on the high-speed line, arcs where there is no track; timetable links', async () => {
-  assert.equal((await uw(['new', 'lg', '--title', 'Legs', '--center', '121.1,23.5', '--zoom', '8'])).code, 0);
+  assert.equal((await uw(['new', 'lg', '--asked', '', '--title', 'Legs', '--center', '121.1,23.5', '--zoom', '8'])).code, 0);
   for (const [id, c] of Object.entries({ a: A, b: B, c: C, d: D })) assert.equal((await uw(['add-point', 'lg', '--layer', 'stops', '--at', c.join(','), '--name', id.toUpperCase(), '--id', id])).code, 0);
   fs.writeFileSync(path.join(tmp, 'lg', 'data', 'rail.geojson'), JSON.stringify(railFC()));
   const TRA = 'https://tip.railway.gov.tw/tra-tip-web/tip';
@@ -515,11 +516,12 @@ test('buildPlan: dates, nights and travel days add up for the Taiwan loop; a 0-n
   assert.equal(plan.days[14].title, 'Tue 3 Nov · Taipei: depart');
   // travel items: the leg with its sourced duration and link; never a duration without a source
   const leg1 = plan.days[3].items[0];
-  assert.equal(leg1.text, '🚆 Taipei → Hualien · 2h10 (TRA timetable)');
+  // a ride that leaves the afternoon free (leaving by mid-morning) says when it arrives
+  assert.equal(leg1.text, '🚆 Taipei → Hualien · 2h10 (TRA timetable) · leave by mid-morning, arrive around 12:15');
   assert.deepEqual(leg1.ref, { layer: 'trip', id: 'leg-1' });
   assert.equal(leg1.url, 'https://tip.railway.gov.tw/x');
   // no page gave a time: a labelled estimate from the distance, never a bare "check the timetable" (r5)
-  assert.match(plan.days[5].items[0].text, /Hualien → Taitung · about [\d.]+ (h|min) by train \(estimate from \d+ km; check the timetable\)/);
+  assert.match(plan.days[5].items[0].text, /Hualien → Taitung · about [\d.]+(?: min)?(?:–[\d.]+)? (h|min) by train \(estimate from \d+ km; check the timetable\)/);
   // the base is the rank-1 stay; days focus on it
   assert.equal(plan.days[0].items[0].text, 'Base: Cosmos Hotel (天成大飯店) · 1 min walk to the station');
   assert.deepEqual(plan.days[0].focus, { layer: 'stays', id: 'taipei-a' });

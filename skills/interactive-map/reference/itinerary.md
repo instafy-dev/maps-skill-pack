@@ -3,15 +3,13 @@
 On a turn that plans a research team (its skill is loaded and the trip meets its threshold), do not build: emit
 the plan; the builder lane follows this file later.
 
-Use this for an itinerary: two or more places with nights ("3 nights Taipei, then Hualien…", "10 days in Japan with
-hotels and trains"), or days in one place ("3 days in Lisbon": "One base", right
+Use this for an itinerary: two or more places with nights ("3 nights Taipei, then Hualien…"), or days in one place ("3 days in Lisbon": "One base", right
 after step 1). It replaces steps 4-8 of SKILL.md; the hard rules, the card (step 3), step 9 and the turn clock stay.
 Where an open-data adapter covers the area (`uw adapter list --at <lng,lat>`: a lodging register) its data comes
 first, else OpenStreetMap; read `reference/regions/<country>.md` when there is one (`taiwan.md`).
 
-The traveller wants five answers: where they sleep each night and why, how they get from place to place and how
-long it takes (if anyone can say), what each day is for, what is unverified, and one map to check it on. Build
-that, in this order.
+The traveller wants five answers: where they sleep and why, how they travel and how long it takes, what each day is
+for, what is unverified, and one map. Build that, in this order.
 
 ## Phase A: the trip on a map (≤ 4 min)
 
@@ -32,7 +30,7 @@ strands them.
 `uw new sites/<slug> --title "<Country> by train" --subtitle "7–14 May · 7 nights" --ask "<the question in your words, ≤ 60 characters>" --center <lng,lat> --zoom 7 --expect "<Stop>:<nights>,…" --asked "<place>, …"`
 (its folder under `sites/`, as every page's, is `<site>` below; the ask is the map's heading, e.g. "Two weeks in
 Taiwan by train": never the user's message pasted in; `--expect` is the route from step 0: every stop the user
-named or you chose, so `uw validate` fails while one is missing).
+named or you chose, so `uw validate` fails while one is missing; `--asked`, always: `""` for none).
 Then its card at once (SKILL.md step 3), before any lookup: a slow lookup can cost the map content, never its card.
 Next, two or more places: steps 2-6 in `reference/several-stops.md` (read it whole), then Phase B here. One place:
 "One base", next.
@@ -61,8 +59,8 @@ instead of steps 2-5:
    note cites no page `uw cite` read.
 3. **The places the message names**, pinned first, each with `"asked":true` (Phase B step 1): only one whose own
    name the message says, never one you chose for an area it names. Such an area ("a day around the old town") is a
-   day's theme: that day's places come from it (step 4), unmarked, and its text starts with the area's name (reword
-   it after `uw plan`).
+   day's theme: that day's places come from it (step 4), unmarked; a day it describes is one day: `uw plan …
+   --day "<their words>: <id>,<id>"`.
 4. **Places by area**, before the plan: per day an area worth the day (a neighbourhood, a district a ride away, a day
    trip), 2-3 sourced places in it (Phase B step 1, with `"stop":"<slug>"`). Never put a place on a day because a list
    had room. Every full day gets its places before the plan: `uw plan` refuses one with fewer than two.
@@ -70,8 +68,8 @@ instead of steps 2-5:
    Every day is a loop from the base: a stop's places are grouped by area (the closest share a day, in walking
    order, the area nearest the base first; every day, the arrival day too, gets a place before any gets a second).
    Never "<city> → <city>": a stop named twice in a row is one stay. The reply ("Reply", at the end): the stay with
-   its dates and days as `uw plan` prints them, the `Assumed:` line (the dates too, when the person gave none), where
-   to stay and why.
+   its dates as `uw plan` prints them and the days as `uw validate` does, the `Assumed:` line (the dates too, when the
+   person gave none), where to stay and why.
 
 **Days that hang together.** `uw plan` and `uw validate` warn when a day has a place far from its other places, or
 nearer another day's ("day places: …"). Move it to the day named, in the items and both days' texts, or rebuild with
@@ -113,10 +111,12 @@ rather than reply. Sights come from `uw cite` in this turn, never from a browser
    trips on `--layer daytrips --max-km 80`).
    A place the message names is pinned this way first, its pin never joined to its `uw cite` with `&&` (a refused
    page skips the pin, and the place is lost): a page that cannot be read leaves it pinned with no page, marked not
-   checked. `uw new … --asked "<place>, …"` (step 1) keeps each place the message names by its own name (never an
-   area it names, nor a kind: "the cathedral"); `uw validate` fails while one is neither pinned nor listed as not
-   found yet. Looked up by another name (its local-language name), it keeps theirs: `--name "<the message's name>"`.
-   A lookup that was busy says how much of the turn is left: retry it now when its line says there is time.
+   checked. `uw new … --asked "<place>, …"` (step 1, always given) keeps each place the message names by its own
+   name (never an area it names, a kind: "the cathedral", nor the trip's own city, which is its stop); `uw validate`
+   fails while one is neither pinned nor listed as not found yet (names compare with case and accents folded:
+   "Gdansk" is "Gdańsk"). Looked up by another name (its local-language name), it keeps theirs: `--name "<the message's name>"`.
+   A lookup that was busy says how much of the turn is left: retry it now when its line says there is time. One
+   still running is never started again: `uw add-point` refuses the same lookup (its id) at once while it runs.
    Once each has finished (an exit code, not still running: wait on one that is, never start it again; `uw plan`
    and `uw validate` name any still running), `uw plan … --sights sights,food,daytrips` with the sights that
    landed (the layers that exist; one not found stays out, in the reply's unverified line): places land on the
@@ -238,13 +238,21 @@ done.
    Check it against the stops asked for (step 0): one that is not on the map is named right after the route, with its
    nights and why ("<Stop> (2 nights) is not on the map yet: the place lookup was down; ask me to add it").
 2. The `Assumed:` line from step 0: only what you filled in, the dates too when the person gave none. A reply that
-   names a short day keeps it.
+   names a short day keeps it. Every day the person asked for is planned or named: one the plan has no day for
+   (dates of three days over two nights: "5–7 March") is the day they travel ("Sun 7 Mar: you leave; nothing
+   planned"), never left out.
 3. Where to sleep: one stay per stop with its reason (name, walk to the station, and what a page said about it),
    e.g. `Porto: Hotel X (4 min walk from São Bento, quiet side street)`; where the base is not a walk from the
-   station, say how far and how ("Taitung: Hotel Y, 6 km from the station: taxi or local bus"), as the plan does.
-4. Trains: what is sourced (durations with their timetable) and what is an estimate from the distance (the plan
-   says "about 2 h … (estimate …)"; "check the operator's timetable, linked on each leg").
-5. Each day as `uw plan` printed it ("Days for the reply": no place it does not name; one not checked is said so),
+   station, say how far and how ("Taitung: Hotel Y, 6 km from the station: taxi or local bus"), as each base line
+   does (it names the station's distance whatever the stay was found near). A stay tagged five stars is named so
+   when the `Assumed:` line says mid-range ("Hotel Z, a 5-star hotel"); nothing judged a stay good unless a page
+   you cited says so.
+4. Trains: what is sourced (durations with their timetable) and what is an estimate: said as one, with the range
+   the plan gives ("about 2–3.5 h by train, an estimate"), never as a time ("the 3.5-hour travel day"); a ride that
+   leaves the afternoon free says when it arrives ("leave by mid-morning, arrive around 13:30"). "Check the
+   timetable", linked only where the leg links one (its card's "Timetable ↗").
+5. Each day as `uw validate` printed it last ("Days for the reply, as the plan stands now": copy them; no place it
+   does not name; one not checked is said so, a checked one may name its source),
    with highlights or warnings worth acting on (a closure, a pass to buy) only from the pages you opened. When the
    time ran out with `uw validate` failing, or naming a full day with one place to see, say plainly what is missing,
    as the last `uw plan` and `uw validate` name it ("<day> has nothing to see yet", "<day> has one place to see", "no

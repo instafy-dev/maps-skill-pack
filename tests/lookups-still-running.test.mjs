@@ -178,7 +178,7 @@ const PLAN = ['--stops', 'stops', '--ids', 'seville', '--nights', '3', '--start'
 
 // ---------------------------------------------------------------------------
 test('the run\'s own sights, one lookup per command and one slow: plan and validate name it while it runs; then each full day has 2 or 3 sights cited from their own pages, and "Not found yet" lists only the place the search missed', async () => {
-  assert.equal((await uw(['new', 'sv', '--title', 'Seville in 3 days', '--ask', 'Where to stay and what to see each day', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
+  assert.equal((await uw(['new', 'sv', '--asked', '', '--title', 'Seville in 3 days', '--ask', 'Where to stay and what to see each day', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
   const stop = await uw(['add-point', 'sv', '--layer', 'stops', '--query', 'Seville', '--country', 'Spain', '--kind', 'city', '--id', 'seville', '--name', 'Seville', '--props', '{"nights":3}', '--json']);
   assert.equal(stop.code, 0, stop.out + stop.err);
   const stays = await uw(['stay', 'sv', '--near', SANTA_CRUZ.join(','), '--near-label', 'Santa Cruz', '--stop', 'seville', '--kinds', 'hotel', '--json']);
@@ -266,7 +266,7 @@ test('the run\'s own sights, one lookup per command and one slow: plan and valid
 // same plan counts what it found and refuses the days still short, with how many places to add
 test('a plan made while a lookup still runs names it and writes the days as they are; once it has finished, days still short of places are refused', async () => {
   const site = 'sv-short';
-  assert.equal((await uw(['new', site, '--title', 'Seville in 3 days', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Seville in 3 days', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
   assert.equal((await uw(['add-point', site, '--layer', 'stops', '--at', CITY.join(','), '--name', 'Seville', '--kind', 'city', '--id', 'seville', '--props', '{"nights":3}'])).code, 0);
   for (const s of SIGHTS.slice(0, 3)) assert.equal((await addSight(site, s)).code, 0, s.q);
   const slow = addSight(site, SLOW_TOO);
@@ -291,7 +291,7 @@ test('a plan made while a lookup still runs names it and writes the days as they
 
 test('a trip of several stops lists its stops again', async () => {
   const site = 'sv-trip';
-  assert.equal((await uw(['new', site, '--title', 'Seville and Córdoba', '--center', '-5.4,37.6', '--zoom', '8', '--expect', 'Seville:2,Córdoba:2'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Seville and Córdoba', '--center', '-5.4,37.6', '--zoom', '8', '--expect', 'Seville:2,Córdoba:2'])).code, 0);
   for (const [id, name, c] of [['seville', 'Seville', CITY.join(',')], ['cordoba', 'Córdoba', '-4.7794,37.8882']]) {
     assert.equal((await uw(['add-point', site, '--layer', 'stops', '--at', c, '--name', name, '--id', id, '--kind', 'city', '--props', '{"nights":2}'])).code, 0);
   }
@@ -307,7 +307,7 @@ test('a trip of several stops lists its stops again', async () => {
 // `uw station`, whose layer is listed. Days in one place list neither the stop nor its station; both stay on the map.
 test('days in one place list no Stations group either; a trip of several stops lists its stations again', async () => {
   const site = 'sv-station';
-  assert.equal((await uw(['new', site, '--title', 'Three days in Seville', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Three days in Seville', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
   for (const [id, name, c] of [['seville', 'Seville', CITY.join(',')], ['cordoba', 'Córdoba', '-4.7794,37.8882']]) {
     assert.equal((await uw(['add-point', site, '--layer', 'stops', '--at', c, '--name', name, '--id', id, '--kind', 'city', '--props', '{"nights":2}'])).code, 0);
   }
@@ -332,7 +332,7 @@ test('days in one place list no Stations group either; a trip of several stops l
 });
 
 test('the area is where the place can be: a far-off hit\'s town never makes the query\'s own words area words', async () => {
-  assert.equal((await uw(['new', 'sv-names', '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
+  assert.equal((await uw(['new', 'sv-names', '--asked', '', '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
   // "Alcázar" is a word of the name, though the search also found streets in Alcázar de San Juan, 330 km away
   const r = await addSight('sv-names', { id: 'alcazar', q: 'Royal Alcázar of Seville', page: 'https://en.wikipedia.org/wiki/Alc%C3%A1zar_of_Seville', why: 'the royal palace' });
   assert.equal(r.code, 0, r.out + r.err);

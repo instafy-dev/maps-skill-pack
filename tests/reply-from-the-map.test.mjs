@@ -154,7 +154,7 @@ const pinAt = (site, s, more = {}, layer = 'sights') => uw(['add-point', site, '
 const pinBy = (site, query, id, s, more = []) => uw(['add-point', site, '--layer', 'sights', '--query', query, '--country', 'PL', '--strict-name', '--near', CITY.join(','), '--id', id, ...more, '--props-file', '-'],
   { input: props(s) });
 const trip = async (site) => {
-  assert.equal((await uw(['new', site, '--title', 'Three days in Kraków', '--ask', 'Where to stay and what to see each day', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Kraków:3'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Three days in Kraków', '--ask', 'Where to stay and what to see each day', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Kraków:3'])).code, 0);
   const s = await uw(['add-point', site, '--layer', 'stops', '--at', CITY.join(','), '--name', 'Kraków', '--kind', 'city', '--id', 'krakow', '--props', JSON.stringify({ nights: 3 })]);
   assert.equal(s.code, 0, s.out + s.err);
   const stays = await uw(['stay', site, '--near', CITY.join(','), '--near-label', 'the old town', '--stop', 'krakow', '--kinds', 'hotel']);
@@ -352,7 +352,7 @@ test('a lookup that finds nothing under a pin\'s own id, run to replace a wrong 
 
 test('a busy place search does not say it listed a place that a pin already is', async () => {
   const site = 'krakow-busy';
-  assert.equal((await uw(['new', site, '--title', 'Food in Kraków', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Food in Kraków', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
   assert.equal((await pinAt(site, { id: 'hala-targowa', name: 'Hala Targowa', at: MARKET.at }, {}, 'food')).code, 0);
   // its own lookup state: the busy search is not remembered for the other tests
   const r = await uw(['add-point', site, '--layer', 'food', '--query', 'Hala Targowa, Kraków', '--near', CITY.join(','), '--id', 'market', '--json'],
@@ -378,7 +378,7 @@ test('a pin\'s page counts by its own site when the pin\'s source names where it
 
 test('a new page given without its publisher drops the old page\'s, so validate never lists a site no pin cites; another page of the same site keeps its name', async () => {
   const site = 'stale-label';
-  assert.equal((await uw(['new', site, '--title', 'Old town', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Old town', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
   const [mary, hall] = CHOSEN;
   const tourism = 'https://visit.example/en/st-marys';
   const hall2 = `${WIKI}Sukiennice`;
@@ -405,7 +405,7 @@ test('a new page given without its publisher drops the old page\'s, so validate 
 
 test('validate\'s sources count what the map shows with its places: a register\'s data on them, its records, air quality and street photos', async () => {
   const site = 'hotels';
-  assert.equal((await uw(['new', site, '--title', 'Where to stay', '--center', CITY.join(','), '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Where to stay', '--center', CITY.join(','), '--zoom', '14'])).code, 0);
   for (const [id, dx] of [['hotel-a', 0], ['hotel-b', 300]]) {
     const r = await uw(['add-point', site, '--layer', 'hotels', '--at', off(CITY, dx, 0).join(','), '--name', `Hotel ${id.slice(-1).toUpperCase()}`, '--id', id,
       '--props', JSON.stringify({ source: 'OpenStreetMap', reg_licence: 'registered' })]);

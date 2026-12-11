@@ -173,7 +173,7 @@ test('safeEnv: an allowlist (PATH, HOME, locale, TZ, TMPDIR, SSL_CERT_*, NODE_*,
 });
 
 test('uw host: a handler a viewer triggers sees no CONTROLLER_ACCESS_TOKEN / OPENAI_API_KEY / CODEX_API_KEY; __uw/* refuses a rebinding Host', async () => {
-  let r = await run(['new', 'probe', '--title', 'Probe', '--center', '121.52,25.05', '--zoom', '13', '--json']);
+  let r = await run(['new', 'probe', '--asked', '', '--title', 'Probe', '--center', '121.52,25.05', '--zoom', '13', '--json']);
   assert.equal(r.code, 0, r.err);
   const site = path.join(tmp, 'probe');
   fs.mkdirSync(path.join(site, 'handlers'), { recursive: true });
@@ -229,7 +229,7 @@ process.stdout.write(JSON.stringify({ type: 'done', summary: 'ok' }) + '\\n');
 
 test('uw serve: the site\'s files answer this computer and --public-url hosts, never a rebinding Host', async () => {
   const site = path.join(tmp, 'probe');
-  if (!fs.existsSync(site)) assert.equal((await run(['new', 'probe', '--title', 'Probe', '--center', '121.52,25.05', '--zoom', '13'])).code, 0);
+  if (!fs.existsSync(site)) assert.equal((await run(['new', 'probe', '--asked', '', '--title', 'Probe', '--center', '121.52,25.05', '--zoom', '13'])).code, 0);
   const port = await freePort();
   const srv = spawn(process.execPath, [UW, 'serve', 'probe', '--port', String(port), '--quiet', '--public-url', 'https://map.example.org'], { cwd: tmp, env: { ...baseEnv(), HOME: path.join(tmp, 'home') }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(srv);
@@ -241,7 +241,7 @@ test('uw serve: the site\'s files answer this computer and --public-url hosts, n
 
 test('uw serve --detach: the background server keeps no job credentials in its environment', async (t) => {
   const site = path.join(tmp, 'probe');
-  if (!fs.existsSync(site)) assert.equal((await run(['new', 'probe', '--title', 'Probe', '--center', '121.52,25.05', '--zoom', '13'])).code, 0);
+  if (!fs.existsSync(site)) assert.equal((await run(['new', 'probe', '--asked', '', '--title', 'Probe', '--center', '121.52,25.05', '--zoom', '13'])).code, 0);
   const port = await freePort();
   const r = await run(['serve', 'probe', '--detach', '--port', String(port), '--json'], { ...JOB_SECRETS, UW_PROBE_PASSED: '1' });
   assert.equal(r.code, 0, r.err + r.out);
@@ -360,10 +360,10 @@ test('locale sv: tabs, the verdict and `uw question` phrases are Swedish; Englis
   assert.equal(makeCriterion('cafes_800m', 1, {}, 'sv').label, 'Kaféer inom 800 m');
   assert.equal(makeCriterion('calm_night', 3, {}, 'sv').phrase.lead, 'tystast vid dörren på natten');
   // uw new --lang sets it; anything else is a usage error
-  let r = await run(['new', 'sv-site', '--title', 'Vilket hotell?', '--center', '121.52,25.05', '--zoom', '13', '--lang', 'sv', '--json']);
+  let r = await run(['new', 'sv-site', '--asked', '', '--title', 'Vilket hotell?', '--center', '121.52,25.05', '--zoom', '13', '--lang', 'sv', '--json']);
   assert.equal(r.code, 0, r.err);
   assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, 'sv-site', 'map.config.json'), 'utf8')).locale, 'sv');
-  r = await run(['new', 'de-site', '--lang', 'de']);
+  r = await run(['new', 'de-site', '--asked', '', '--lang', 'de']);
   assert.notEqual(r.code, 0);
   r = await run(['validate', 'sv-site', '--json']);
   assert.ok(!JSON.stringify(r.json || r.out).includes('unknown key "locale"'), 'validate knows "locale"');

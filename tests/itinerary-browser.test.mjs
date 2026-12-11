@@ -27,7 +27,7 @@ const TRA = 'https://tip.railway.gov.tw/tra-tip-web/tip';
 const pt = (id, c, p) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: { id, ...p } });
 function makeSite() {
   const dir = path.join(tmp, 'site');
-  const r = spawnSync(process.execPath, [UW, 'new', dir, '--title', 'Trip', '--center', '121.3,24.5', '--zoom', '7'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [UW, 'new', dir, '--asked', '', '--title', 'Trip', '--center', '121.3,24.5', '--zoom', '7'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const TPE = [121.517475, 25.046243], HUA = [121.600952, 23.99264];
   const track = [TPE, [121.75, 25.1], [121.85, 24.6], [121.75, 24.3], HUA];

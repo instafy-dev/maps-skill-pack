@@ -94,14 +94,14 @@ test('itinerary.md Phase B: one `uw add-point` per command, then the plan once e
 });
 
 test('uw new names the card command as the next step, served from the site\'s own folder, before the trip or option steps', () => {
-  const r = spawnSync(process.execPath, [UW, 'new', 'lx', '--title', 'Lisbon in 3 days', '--center', '-9.1393,38.7107', '--zoom', '13', '--expect', 'Lisbon:3'],
+  const r = spawnSync(process.execPath, [UW, 'new', 'lx', '--asked', '', '--title', 'Lisbon in 3 days', '--center', '-9.1393,38.7107', '--zoom', '13', '--expect', 'Lisbon:3'],
     { cwd: tmp, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const lines = r.stdout.split('\n');
   const card = lines.findIndex((l) => l === 'Next, at once: its card: (cd lx && instafy preview open --title "Lisbon in 3 days" --serve-cmd "uw host . --port {port}" --start --json)');
   const trip = lines.findIndex((l) => l.startsWith('Then: a trip (Lisbon (3 nights))'));
   assert.ok(card > 0 && trip > card, r.stdout);
-  const plain = spawnSync(process.execPath, [UW, 'new', 'cafes', '--title', 'Cafés', '--center', '-9.1393,38.7107'], { cwd: tmp, encoding: 'utf8' });
+  const plain = spawnSync(process.execPath, [UW, 'new', 'cafes', '--asked', '', '--title', 'Cafés', '--center', '-9.1393,38.7107'], { cwd: tmp, encoding: 'utf8' });
   assert.match(plain.stdout, /Next, at once: its card: \(cd cafes && instafy preview open --title "Cafés" --serve-cmd "uw host \. --port \{port\}" .*\)\nThen \(SKILL\.md procedure step 4\): uw add-point cafes/);
 });
 
@@ -162,7 +162,7 @@ test('the card\'s command, chained after `uw new` from the space\'s folder, serv
   fs.mkdirSync(path.join(space, 'sites', 'other-page'), { recursive: true });
   fs.writeFileSync(path.join(space, 'sites', 'other-page', 'notes.txt'), 'another chat\'s page\n');
   // what `uw new` names as the next step
-  const made = spawnSync(process.execPath, [UW, 'new', 'sites/seville', '--title', 'Three days in Seville', '--center', '-5.99534,37.38863', '--zoom', '13', '--expect', 'Seville:3'],
+  const made = spawnSync(process.execPath, [UW, 'new', 'sites/seville', '--asked', '', '--title', 'Three days in Seville', '--center', '-5.99534,37.38863', '--zoom', '13', '--expect', 'Seville:3'],
     { cwd: space, encoding: 'utf8' });
   assert.equal(made.status, 0, made.stderr);
   const next = made.stdout.split('\n').find((l) => l.startsWith('Next, at once: its card: '))?.slice('Next, at once: its card: '.length);
@@ -171,7 +171,7 @@ test('the card\'s command, chained after `uw new` from the space\'s folder, serv
   // the turn's own chained command, from the space's folder, through a shell: the card's folder is the map's
   const bin = fakeTools(), log = path.join(tmp, 'card.json');
   const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, CARD_LOG: log, UW_NO_CACHE: '1' };
-  const chained = `uw new sites/lisbon --title "Lisbon in 3 days" --center -9.1393,38.7107 --zoom 13 --expect Lisbon:3 && ${cardCommand('Lisbon in 3 days', 'sites/lisbon')}`;
+  const chained = `uw new sites/lisbon --title "Lisbon in 3 days" --center -9.1393,38.7107 --zoom 13 --expect Lisbon:3 --asked "" && ${cardCommand('Lisbon in 3 days', 'sites/lisbon')}`;
   const ran = spawnSync('/bin/sh', ['-c', chained], { cwd: space, env, encoding: 'utf8' });
   assert.equal(ran.status, 0, ran.stdout + ran.stderr);
   const card = JSON.parse(fs.readFileSync(log, 'utf8'));
@@ -204,7 +204,7 @@ test('the card\'s command, chained after `uw new` from the space\'s folder, serv
   // one map below: its own command
   const one = fs.realpathSync(fs.mkdtempSync(path.join(tmp, 'space-one-')));
   fs.writeFileSync(path.join(one, 'AGENTS.md'), 'AGENTS.md\n');
-  assert.equal(spawnSync(process.execPath, [UW, 'new', 'sites/porto', '--title', 'Porto', '--center', '-8.6291,41.1579', '--zoom', '13'], { cwd: one, encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync(process.execPath, [UW, 'new', 'sites/porto', '--asked', '', '--title', 'Porto', '--center', '-8.6291,41.1579', '--zoom', '13'], { cwd: one, encoding: 'utf8' }).status, 0);
   const single = spawnSync(process.execPath, [UW, 'host', '.', '--port', String(await freePort())], { cwd: one, encoding: 'utf8', timeout: 20000, env: { ...process.env, UW_NO_CACHE: '1' } });
   assert.equal(single.status, 2, single.stdout + single.stderr);
   assert.match(single.stderr, /The map's own folder: sites\/porto\. Serve that one, from its folder: \(cd sites\/porto && instafy preview open --title "<title>" --serve-cmd "uw host \. --port \{port\}" --start --json\), or uw host sites\/porto --detach\.$/m);
@@ -237,7 +237,7 @@ test('the card\'s command, chained after `uw new` from the space\'s folder, serv
 // said `uw new <site>` and nothing said where, so one turn put it under sites/ and the next at the space's top. The
 // steps now name sites/<slug>, and in a space `uw new` refuses a new map right in the space's own folder.
 test('a new map\'s folder goes under sites/, like every page: the steps say so, and uw new in a space refuses its top folder', () => {
-  assert.match(flat('SKILL.md'), /3\. `uw new sites\/<slug> --title "…" --ask "<ask>" --center <lng,lat> --zoom 13` \(`<site>` below\), then its card at once/);
+  assert.match(flat('SKILL.md'), /3\. `uw new sites\/<slug> --title "…" --ask "<ask>" --asked "<places named, not the city>" --center <lng,lat> --zoom 13` \(`<site>` below\), then its card at once/);
   assert.match(flat('reference/itinerary.md'), /`uw new sites\/<slug> --title "<Country> by train" [^`]*` \(its folder under `sites\/`, as every page's, is `<site>` below;/);
   for (const f of ['SKILL.md', 'reference/itinerary.md', 'reference/several-stops.md', 'reference/recipes.md']) assert.doesNotMatch(flat(f), /uw new <site>/, f);
 
@@ -249,28 +249,28 @@ test('a new map\'s folder goes under sites/, like every page: the steps say so, 
   const opts = ['--title', '3 days in Seville', '--center', '-5.99534,37.38863', '--zoom', '13', '--expect', 'Seville:3'];
   // right in the space's own folder, as the turn ran it (chained with its card): refused, naming where it goes, and
   // nothing is made, so the card's `cd` stops too
-  const top = uw(['new', 'seville-3-days', ...opts]);
+  const top = uw(['new', 'seville-3-days', '--asked', '', ...opts]);
   assert.equal(top.status, 2, top.stdout + top.stderr);
   assert.equal(top.stderr.trim(), 'error: "seville-3-days" would put the map right in the space\'s own folder, among its other files: a map\'s folder goes under sites/, as every page\'s does. Make it there: uw new sites/seville-3-days (the same options), then its card from that folder.');
   assert.equal(fs.existsSync(path.join(space, 'seville-3-days')), false);
   // the space's own folder as the map: refused the same way, and none of the person's files is touched
-  const here = uw(['new', '.', ...opts, '--force']);
+  const here = uw(['new', '.', '--asked', '', ...opts, '--force']);
   assert.equal(here.status, 2, here.stdout + here.stderr);
   assert.match(here.stderr, /Make it there: uw new sites\/<slug> \(the same options\)/);
   assert.deepEqual(fs.readdirSync(space).sort(), ['.instafy', 'AGENTS.md']);
   // under sites/: made, and its card runs from its own folder
-  const made = uw(['new', 'sites/seville-3-days', ...opts, '--json']);
+  const made = uw(['new', 'sites/seville-3-days', '--asked', '', ...opts, '--json']);
   assert.equal(made.status, 0, made.stdout + made.stderr);
   const json = JSON.parse(made.stdout);
   assert.equal(json.dir, path.join(space, 'sites', 'seville-3-days'));
   assert.match(json.next[0], /^Next, at once: its card: \(cd sites\/seville-3-days && instafy preview open /);
   // a map made before right in the space's own folder stays where it is: it can still be started over there
   fs.cpSync(path.join(space, 'sites', 'seville-3-days'), path.join(space, 'old-map'), { recursive: true });
-  const old = uw(['new', 'old-map', ...opts, '--force']);
+  const old = uw(['new', 'old-map', '--asked', '', ...opts, '--force']);
   assert.equal(old.status, 0, old.stdout + old.stderr);
   // outside a space nothing changes: a map's folder can be anywhere
   const elsewhere = fs.realpathSync(fs.mkdtempSync(path.join(tmp, 'plain-')));
-  assert.equal(uw(['new', 'trip', ...opts], elsewhere).status, 0);
+  assert.equal(uw(['new', 'trip', '--asked', '', ...opts], elsewhere).status, 0);
 });
 
 // A trip's reply ended "The plan is available in the Studio preview.": a pointer to the card, which shows right under

@@ -5,7 +5,7 @@
 // renamed its pins to match, and those pins became the trip's stops, a day each.
 // An entry is { name, nights }. `uw handoff --apply --route …` writes the route; `uw new --expect` and
 // `uw validate --expect` take a list like "Taipei:3,Hualien:2,Taitung:0" (parseStops refuses anything else).
-import { slugify, UsageError } from './util.mjs';
+import { slugify, foldName, UsageError } from './util.mjs';
 
 /** "Taipei:3, Hualien:2,Taitung" (or a JSON array) → [{ name, nights? }]. */
 export function parseExpect(raw) {
@@ -62,7 +62,8 @@ export function mergeExpect(a, b) {
 }
 
 const slugOf = (s) => slugify(s) || String(s || '').normalize('NFKC').trim().toLowerCase();
-const norm = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// case and accents folded (util.mjs foldName): "Gdańsk" names the stop "Gdansk"
+const norm = (s) => foldName(String(s ?? '').normalize('NFKC')).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 /** Does this text name the item? As whole words ("Hualien Station" names Hualien; "Hualienne" does not). */
 export function textNames(text, name) {
   const t = ` ${norm(text)} `, n = norm(name);

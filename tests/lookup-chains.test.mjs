@@ -43,7 +43,7 @@ test('a declared outage of the place search is "unavailable" (exit 4), never "no
   assert.match(g.json.error, /not "no such place"/);
   assert.doesNotMatch(g.out + g.err, /No results/);
 
-  assert.equal((await uw(['new', 'drill', '--title', 'Cafés'], env)).code, 0);
+  assert.equal((await uw(['new', 'drill', '--asked', '', '--title', 'Cafés'], env)).code, 0);
   const a = await uw(['add-point', 'drill', '--layer', 'cafes', '--query', 'Blue Door Cafe, Tokyo', '--json'], env);
   assert.equal(a.code, 4, a.out + a.err);
   const cfg = JSON.parse(fs.readFileSync(path.join(tmp, 'drill', 'map.config.json'), 'utf8'));
@@ -109,7 +109,7 @@ test('one health file for every command: a provider found down is not asked agai
 
 test('places, routes and walking times use the same contract: a declared outage is exit 4 with status unavailable', async () => {
   const state = freshState();
-  assert.equal((await uw(['new', 'chains', '--title', 'Chains', '--center', '4.8897,52.3740', '--zoom', '14'], { INSTAFY_LOOKUP_STATE: state })).code, 0);
+  assert.equal((await uw(['new', 'chains', '--asked', '', '--title', 'Chains', '--center', '4.8897,52.3740', '--zoom', '14'], { INSTAFY_LOOKUP_STATE: state })).code, 0);
   const places = await uw(['places', 'chains', '--layer', 'cafes', '--kinds', 'cafe', '--near', '4.8897,52.3740', '--radius', '300', '--json'], { ...outage('places', 'Places drill'), INSTAFY_LOOKUP_STATE: state });
   assert.equal(places.code, 4, places.out + places.err);
   assert.equal(places.json.status, 'unavailable');

@@ -45,7 +45,7 @@ Node 22 or later. Nothing to install.
 export PATH="$PWD/skills/interactive-map/scripts:$PATH"   # its `uw` shim runs scripts/uw.mjs (zsh and bash)
 uw doctor                                              # Node, network services, Playwright
 uw geocode "Amsterdam"                                 # pick a centre from the output
-uw new my-map --title "Amsterdam cafés" --center 4.8897,52.3740 --zoom 13
+uw new my-map --asked "" --title "Amsterdam cafés" --center 4.8897,52.3740 --zoom 13
 uw add-point my-map --layer stay --query "Hotel V Nesplein" --near 4.8897,52.3740 --id hotel-v
 uw places my-map --layer cafes --kinds coffee --around stay --radius 1200
 uw isochrone my-map --layer walk --from layer:stay --minutes 10
