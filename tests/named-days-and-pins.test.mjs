@@ -558,16 +558,18 @@ test('the trip guide asks for the places named and the days described, and the r
   assert.match(md, /`--asked`, always: `""` for none\)/);
   // a day described: the days in the person's order, "day N" first in the words when they say which, in both guides
   assert.match(md, /a day it describes is one day: `uw plan … --day "<their words>: <id>,<id>"`, the days in the person's order, the words starting with "day N" when they say which \("the first day", "on Friday"\)\./);
-  assert.match(flat('reference/several-stops.md'), /is one day, also when the plan runs again: `--day "<their words>: <id>,<id>"`, the days in the person's order, the words starting with "day N" when they say which \("the first day", "on Friday"\)\./);
+  // (a trip of several stops counts its days from the first, travel days too: "the first day in Faro" is not day 1)
+  assert.match(flat('reference/several-stops.md'), /is one day, also when the plan runs again: `--day "<their words>: <id>,<id>"`, the days in the person's order, the words starting with "day N" \(the trip's day N, travel days counted\) when they say which \("the first day", "on Friday"\)\./);
   const help = (await uw(['plan', '--help'])).out.replace(/\s+/g, ' ');
   assert.match(help, /--day "<their words>: <id>,<id>,…" \(once per day, in the person's order\): a day the person described/);
   assert.match(help, /Words that start with "day N" \("day 1 the old town": they said "the first day", or its date\) take the plan's day N/);
+  assert.match(help, /run again without --day keeps those days, and with --day has only the days it gives \(one kept before and not given again is named, with its --day; --day "" takes them off\)/);
   assert.match(md, /Every day the person asked for is planned or named: one the plan has no day for \(dates of three days over two nights: "5–7 March"\) is the day they travel/);
   assert.match(md, /5\. Each day as `uw validate` printed it last \("Days for the reply, as the plan stands now": copy them;/);
   // an hour of arrival only for a ride whose time a page gave; a day that counts only on a guess is said so
   assert.match(md, /what is sourced \(durations with their timetable, the hour of arrival where the leg gives one\) and what is an estimate: said as one, with the range the plan gives \("about 2–3\.5 h by train, an estimate"\), never as a time; a day that counts only on one is said so, with the timetable to check first\./);
   assert.doesNotMatch(md, /arrive around/);
-  assert.match(help, /by the time its page gives, and the leg then says "leave by mid-morning, arrive around <time>", else by the slow end of its estimate: no hour then, and the plan says that day rests on a guess/);
+  assert.match(help, /by its given time \(uw legs --durations\), and the leg then says "leave by mid-morning, arrive around <time>", else by the slow end of its estimate: no hour then, and the plan says that day rests on a guess/);
   assert.match(md, /A stay tagged five stars is named so when the `Assumed:` line says mid-range/);
   assert.match(fs.readFileSync(path.join(SKILL, 'SKILL.md'), 'utf8'), /`uw new sites\/<slug> --title "…" --ask "<ask>" --asked "<places named, not the city>"/);
 });
@@ -704,6 +706,8 @@ test('words that start with "day N" mean the plan\'s day N; the day\'s text leav
   const mixed = three([areaDay('day 3 the beach', 'sea'), areaDay('the museums', 'art'), areaDay('day 1 the old town', 'old')]);
   assert.deepEqual(areasOn(mixed), ['old', 'art', 'sea']);
   assert.match(mixed.days[2].text, /^The beach: /);
+  // the plan's own separator after the number is no part of their words
+  assert.match(three([areaDay('Day 3 · the beach', 'sea')]).days[2].text, /^The beach: /);
   // the number alone names the day, whose text is its places
   const bare = three([areaDay('day 2', 'sea')]);
   assert.deepEqual(sightsOn(bare.days[1]).sort(), ['sea1', 'sea2']);
@@ -798,6 +802,63 @@ test('a trip that comes back to a city: a day the person described is whole, on 
   const back = round([2, 2, 2], [{ ...castle, title: 'day 6 around the castle' }]);
   assert.deepEqual(sightsOn(back.days[5]).sort(), ['castle1', 'castle2', 'castle3', 'castle4']);
   assert.equal(back.days.flatMap(sightsOn).length, 11);
+  // ten places at the city and one day described: the last visit takes what the first had no room for (a plan left the
+  // tenth on no day, "each day already has --per-day 3", while each day of the second visit had two)
+  const ten = Array.from({ length: 10 }, (_, i) => spot(`l${i}`, [LISBON[0] + 0.006 * i, LISBON[1] + 0.003 * (i % 3)], 'lisbon'));
+  const trip = () => [cityStop('lisbon', 'Lisbon', LISBON), cityStop('porto', 'Porto', PORTO), cityStop('lisbon', 'Lisbon', LISBON)];
+  const many = buildPlan({ stops: trip(), nights: [2, 1, 3],
+    start: '2027-05-07', sights: [...ten, spot('p1', PORTO, 'porto')], together: [described('one day around the old town', 'l0', 'l1')] });
+  assert.deepEqual(sightsOn(many.days[1]), ['l0', 'l1']);
+  assert.deepEqual(many.days.flatMap(sightsOn).filter((id) => id !== 'p1').sort(), ten.map((f) => f.properties.id).sort(), many.days.map((d) => `${d.title}: ${sightsOn(d)}`).join(' | '));
+  assert.deepEqual(many.no_day, []);
+  // with no day described too: of eight places, the one night of the first visit holds three, the last visit the other
+  // five (it took only its share, four, and left one on no day beside a day of two)
+  const plain = buildPlan({ stops: trip(), nights: [1, 1, 3], start: '2027-05-07', sights: ten.slice(0, 8) });
+  assert.deepEqual(plain.days.flatMap(sightsOn).sort(), ten.slice(0, 8).map((f) => f.properties.id).sort(), plain.days.map((d) => `${d.title}: ${sightsOn(d)}`).join(' | '));
+});
+
+test('a --day has only the days it gives: one described before and not given again is named, with the --day that keeps it, on a draft too', async () => {
+  const site = 'porto-again';
+  ok(await uw(['new', site, '--asked', '', '--title', 'Porto in 3 days', '--center', PORTO.join(','), '--zoom', '13', '--expect', 'Porto:3']));
+  ok(await uw(['add-point', site, '--layer', 'stops', '--at', PORTO.join(','), '--name', 'Porto', '--kind', 'city', '--id', 'porto', '--props', '{"nights":3}']));
+  for (const [i, w] of ['old', 'art', 'sea'].entries()) for (const k of [1, 2, ...(w === 'art' ? [3] : [])]) {
+    ok(await pinAt(site, { id: `${w}${k}`, name: `${w} place ${k}`, at: [PORTO[0] + 0.03 * (i + 1) + 0.001 * k, PORTO[1]], page: `https://sights.example/${w}${k}` }, { stop: 'porto' }));
+  }
+  const plan = (more = [], nights = '3') => uw(['plan', site, '--stops', 'stops', '--ids', 'porto', '--nights', nights, '--start', '2027-05-07', '--sights', 'sights', ...more]);
+  const gone = /^No longer kept as (a day|days) the person described/m;
+  // refused as a draft (a day short of places), then the next day the person adds given alone: the draft has only it now
+  assert.equal((await plan(['--day', 'the old town: old1,old2'], '4')).code, 2);
+  const draft = await plan(['--day', 'the beach: sea1,sea2'], '4');
+  assert.equal(draft.code, 2, draft.out + draft.err);
+  assert.match(draft.err, /^No longer kept as a day the person described \(a --day replaces all the days given before\): --day "the old town: sights:old1,sights:old2"\. Run this command again with it too, unless the person no longer wants that day\.$/m);
+  assert.deepEqual(cfgOf(site).plan.together.map((t) => t.title), ['the beach']);
+  // both given: nothing to say; then a third day alone: both named
+  assert.doesNotMatch(ok(await plan(['--day', 'the old town: old1,old2', '--day', 'the beach: sea1,sea2'])).out, gone);
+  const third = ok(await plan(['--day', 'the museums: art1,art2']));
+  assert.match(third.out, /^No longer kept as days the person described \(a --day replaces all the days given before\): --day "the old town: sights:old1,sights:old2" --day "the beach: sights:sea1,sights:sea2"\. Run this command again with them too, unless the person no longer wants those days\.$/m);
+  // a day given again with a place more is that day; in the JSON, the day no longer kept
+  assert.doesNotMatch(ok(await plan(['--day', 'the museums: art1,art2,art3'])).out, gone);
+  assert.deepEqual(ok(await plan(['--day', 'the beach: sea1,sea2', '--json'])).json.no_longer_described, [{ title: 'the museums', refs: ['sights:art1', 'sights:art2', 'sights:art3'] }]);
+  // --day "" takes them off, as asked: nothing to say
+  const off = ok(await plan(['--day', '']));
+  assert.doesNotMatch(off.out, gone);
+  assert.equal(cfgOf(site).plan.together, undefined);
+});
+
+test('a day the person described with one place, refused: the refusal says the place added for it goes in its --day, and names no other short day so', async () => {
+  const site = 'porto-castle';
+  ok(await uw(['new', site, '--asked', '', '--title', 'Porto in 3 days', '--center', PORTO.join(','), '--zoom', '13', '--expect', 'Porto:3']));
+  ok(await uw(['add-point', site, '--layer', 'stops', '--at', PORTO.join(','), '--name', 'Porto', '--kind', 'city', '--id', 'porto', '--props', '{"nights":3}']));
+  for (const [id, name, at] of [['castle', 'Cheese Castle', [-8.6895, 41.1691]], ['cathedral', 'Porto Cathedral', [-8.6112, 41.1428]], ['riverside', 'Ribeira Riverside', [-8.6135, 41.1406]],
+    ['soares', 'Soares Museum', [-8.6213, 41.1478]], ['art', 'Serralves Museum', [-8.6596, 41.1597]]]) ok(await pinAt(site, { id, name, at, page: `https://sights.example/${id}` }, { stop: 'porto' }));
+  // "on Friday the castle": a place added near it would go to another day, and the same refusal came back each time
+  const r = await uw(['plan', site, '--stops', 'stops', '--ids', 'porto', '--nights', '3', '--start', '2027-05-07', '--sights', 'sights', '--day', 'day 1 the castle: castle', '--json']);
+  assert.equal(r.code, 2, r.out + r.err);
+  assert.deepEqual(r.json.short_days.map((d) => d.title), ['Fri 7 May · Porto', 'Sun 9 May · Porto']);
+  const line = 'Fri 7 May · Porto is a day the person described: it holds only the places its --day names, so add the new place\'s id to that --day too.';
+  assert.ok(r.err.split('\n').includes(line), r.err);
+  assert.ok(r.json.next.split('\n').includes(line));
+  assert.doesNotMatch(r.err, /Sun 9 May · Porto is a day the person described/);
 });
 
 test('a leg links its station\'s timetable only for a train, from the first address its tag holds; a tag that is no address is skipped, and the legs are written', async () => {
