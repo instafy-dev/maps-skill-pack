@@ -155,7 +155,7 @@ ${Object.entries(COMMANDS).map(([k, v]) => `  ${k.padEnd(w)}  ${v[2]}`).join('\n
 Typical flow, fast first (coordinates only ever come from geocode output, never typed from memory):
   Phase A (a lettered map with a verdict + preview link in minutes):
   uw.mjs geocode "Taipei"                                   → note the lng,lat of the right result
-  uw.mjs new trip --title "Taipei stay" --center <lng,lat from geocode> --zoom 13
+  uw.mjs new trip --title "Taipei stay" --center <lng,lat from geocode> --zoom 13 --asked ""
   uw.mjs add-point trip --layer hotels --query "Hotel Proverbs Taipei" --near <lng,lat>
   uw.mjs places trip --layer mrt --kinds mrt_station --around hotels --radius 800
   uw.mjs places trip --layer cafes --kinds cafe --around hotels --radius 800

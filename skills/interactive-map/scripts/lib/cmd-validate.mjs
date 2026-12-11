@@ -52,9 +52,9 @@ export const help = `validate <dir> [--signal] [--strict] [--expect "<stop>:<nig
   Prints the sources the map cites, for the reply's Sources line ("Sources for the reply"; JSON
   sources_for_the_reply): who publishes each place's, leg's and day's page or data, and what the map shows with them
   (a register's data or records, air quality, street photos), most cited first; no other: the reply names only these.
-  A trip's plan, pass or fail: its days as they stand now ("Days for the reply"; JSON days_for_the_reply), each place
-  with its source or "(not checked)", for the reply to copy; the places the person described together (uw plan --day)
-  on different days are a warning.
+  A trip's plan, pass or fail: its days as they stand now ("Days for the reply"; JSON days_for_the_reply), each item
+  but the base and the rides with its source or "(not checked)", for the reply to copy; the places the person
+  described together (uw plan --day) on different days are a warning.
   Ends with "✓ <site> is valid" or, while errors stand, "not done: <its errors>": the reply's first line follows it,
   never saying the map is set (JSON "status": "valid" or "not done").
   Exit 1 on errors, 0 when only warnings remain (--strict: warnings also fail).`;
@@ -958,7 +958,8 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   sources = sourcesCited(cfg, featuresByLayer, shownWith(dir, cfg, featuresByLayer));
   // pass or fail, the days the map's Plan tab has now, for the reply to copy: a reply once named a place "not checked"
   // that the plan linked to its page, and left out a place the plan had on its first day
-  daysNow = cfg.plan && Array.isArray(cfg.plan.days) && cfg.plan.days.length ? daysAsTheyStand(cfg.plan) : null;
+  const pinName = (r) => { const p = (featuresByLayer.get(r.layer) || []).find((f) => String(f?.properties?.id) === String(r.id))?.properties; return p?.name_en || p?.name; };
+  daysNow = cfg.plan && Array.isArray(cfg.plan.days) && cfg.plan.days.length ? daysAsTheyStand(cfg.plan, pinName) : null;
   return finish();
 
   // ---------------------------------------------------------------------------

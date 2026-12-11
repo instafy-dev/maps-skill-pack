@@ -367,26 +367,29 @@ async function withOverpassSlot(fn) {
 // no answer within its share is "slow" (tried last for its cooldown), one that is broken (fails every query fast, or
 // answers an error status) is down (skipped for its cooldown); when every mirror is down a query is unavailable at
 // once (exit 4) instead of waiting minutes.
-const mirrorHealth = (ep) => lookupHealth.check(overpassProvider(), { base: ep });
+const mirrorHealth = (ep, op = overpassProvider()) => lookupHealth.check(op, { base: ep });
 
 // Run an Overpass QL query. Returns { elements, ... }. Uses cache, endpoint fallback, backoff.
 // shared: { dir, maxAgeMs }: also keep the answer in a cache every site shares (sharedCacheDir), e.g. rail track tiles.
+// own: { id, ms }: a small optional lookup that keeps a health of its own: a mirror that gave it no answer in `ms` (or was
+// busy, or refused) is not asked for it again this turn, and that holds back no other lookup (a mirror that refused a
+// pin's district was closed to uw stay for ten minutes).
 // One call takes at most OVERPASS_CALL_MAX_MS over every round and mirror, whatever limit the command has.
 export function overpass(query, opts = {}) {
   return withCap(OVERPASS_CALL_MAX_MS, () => overpassCall(query, opts));
 }
-async function overpassCall(query, { timeoutS = 90, cacheMaxAgeMs = 3 * 864e5, onEndpoint, quick = false, shared = null } = {}) {
+async function overpassCall(query, { timeoutS = 90, cacheMaxAgeMs = 3 * 864e5, onEndpoint, quick = false, shared = null, own = null } = {}) {
   const q0 = query.includes('[out:json]') ? query : `[out:json][timeout:${timeoutS}];\n${query}`;
   const key = overpassKey(q0);
   const hit = cacheGet(key, cacheMaxAgeMs) || (shared ? cacheGet(key, shared.maxAgeMs, shared.dir) : null);
   if (hit) return { ...hit, _cached: true };
   noteService('Overpass');
-  const op = overpassProvider();
+  const op = own ? { ...overpassProvider(), id: own.id } : overpassProvider();
   const OVERPASS_ENDPOINTS = op.bases;
   const errors = [];
   const dead = new Set(), down = new Set(), fastFails = new Map();
   // mirrors found down by any uw command lately are skipped (a new turn asks them again)
-  for (const ep of OVERPASS_ENDPOINTS) { const h = mirrorHealth(ep); if (!h.allow) { dead.add(ep); down.add(ep); errors.push(`${host(ep)} down (retry in ${h.retry_after_s} s)`); } }
+  for (const ep of OVERPASS_ENDPOINTS) { const h = [mirrorHealth(ep), mirrorHealth(ep, op)].find((x) => !x.allow); if (h) { dead.add(ep); down.add(ep); errors.push(`${host(ep)} down (retry in ${h.retry_after_s} s)`); } }
   if (OVERPASS_ENDPOINTS.every((ep) => dead.has(ep))) throw new SkipError('Overpass', `unavailable: every server was down minutes ago (${errors.join('; ')})`, { busy: false, unavailable: true });
   // Rounds over the endpoint list: a busy main server falls back to the next mirror quickly; when all are busy
   // (429/504 at peak times) wait longer between rounds instead of giving up after a few seconds. Everything is clamped
@@ -407,7 +410,7 @@ async function overpassCall(query, { timeoutS = 90, cacheMaxAgeMs = 3 * 864e5, o
     const isSick = (ep) => slowNow.get(ep);
     for (const [k, ep] of live.entries()) {
       const attempt = round;
-      let limitMs = 0;
+      let limitMs = 0, unanswered = false;
       try {
         // one attempt never takes the whole budget while a healthy server is still to try (a hung mirror must not eat
         // it): 60 % of what is left then, else 85 %; the last chance (< 20 s left) all of it; a mirror that hung
@@ -415,7 +418,7 @@ async function overpassCall(query, { timeoutS = 90, cacheMaxAgeMs = 3 * 864e5, o
         const left = timeLeft();
         if (left <= 1000) throw deadlineSkip('Overpass');
         const healthyNext = live.slice(k + 1).some((x) => !isSick(x)) || (round < WAITS.length - 1 && live.some((x) => x !== ep && !isSick(x)));
-        let share = left < 20000 ? left : Math.max(12000, left * (healthyNext ? 0.6 : 0.85));
+        let share = own ? own.ms : left < 20000 ? left : Math.max(12000, left * (healthyNext ? 0.6 : 0.85));
         if (isSick(ep) && live.some((x) => !isSick(x))) share = Math.min(share, 20000);
         limitMs = Math.max(1000, Math.min((timeoutS + 30) * 1000, share));
         // the server-side [timeout:N] never asks for more than the time left (busy servers refuse long queries first)
@@ -423,6 +426,7 @@ async function overpassCall(query, { timeoutS = 90, cacheMaxAgeMs = 3 * 864e5, o
         onEndpoint?.(ep, attempt);
         const t0 = Date.now();
         const res = await withOverpassSlot(async () => {
+          unanswered = true;
           const ctrl = new AbortController();
           const t = setTimeout(() => ctrl.abort(), Math.max(1000, Math.min(limitMs, timeLeft())));
           try {
@@ -480,6 +484,7 @@ async function overpassCall(query, { timeoutS = 90, cacheMaxAgeMs = 3 * 864e5, o
         cachePut(key, data);
         if (shared) cachePut(key, data, shared.dir);
         lookupHealth.ok(op, Date.now() - t0, { base: ep });
+        unanswered = false;
         return data;
       } catch (e) {
         if (e instanceof UserError) throw e; // includes SkipError
@@ -488,7 +493,7 @@ async function overpassCall(query, { timeoutS = 90, cacheMaxAgeMs = 3 * 864e5, o
         else if (e?.cause?.code === 'ECONNREFUSED' || e?.cause?.code === 'ENOTFOUND' || e?.cause?.code === 'EHOSTUNREACH') { dead.add(ep); down.add(ep); lookupHealth.fail(op, e.cause.code, { base: ep }); }
         errors.push(`${host(ep)}: ${e.name === 'AbortError' ? `no answer in ${Math.round(limitMs / 1000)} s` : e.message}`);
         debug(`overpass ${host(ep)} round ${attempt + 1} failed: ${e.message}`);
-      }
+      } finally { if (own && unanswered) lookupHealth.fail(op, 'no answer', { base: ep }); }
     }
   }
   // every server busy or broken: the step is skipped (exit 4), like a timeout; the map works without it

@@ -455,12 +455,12 @@ every stop); such a place was pinned after the days were planned, and `uw plan`,
 (`"texts"` keeps a short hash of each it wrote; a plan without it: a text that is not one `uw plan` writes for that
 day) stays on its day, named so the turn checks it still fits.
 `"after_ride": [{"day": "<title>", "stop": "<name>"}]` (written by `uw plan --sights`) lists the days a later stop is
-reached after a short ride (one that leaves the afternoon free: its leg says "arrive around <time>"): one of that
-stop's days to see once it has a place; `uw validate` warns of one with none, for the reply to say the split.
+reached after a short ride (one that leaves the afternoon free): one of that stop's days to see once it has a place;
+`uw validate` warns of one with none, for the reply to say the split.
 `"together": [{"title": "<their words>", "refs": ["sights:<id>", …]}]` (written by `uw plan --day "<their words>:
-<id>,…"`) is a day the person described: its places share one day, whose text starts with their words; `uw plan`, run
-again, keeps it (`--day ""` takes it off), the day-places check leaves its places alone, and `uw validate` warns while
-they sit on different days.
+<id>,…"`) is a day the person described: its places share one day (the plan's day N when the words start with
+"day N"), whose text starts with their words; `uw plan`, run again, keeps it (`--day ""` takes it off), the day-places
+check leaves its places alone, and `uw validate` warns while they sit on different days.
 `"depart": true` marks the day after the last night of a trip of several stops (`uw plan` writes it; days in one
 place have none): nothing is planned on it, its row says "Departure", and the page's "N days" does not count it. A day's places should lie together: `uw validate` warns when
 one is far from the day's other places or nearer another day's (thresholds: `scripts/plan-checks.json`).

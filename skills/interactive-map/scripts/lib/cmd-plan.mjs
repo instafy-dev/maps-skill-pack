@@ -48,9 +48,10 @@ export const help = `plan <dir> --stops <layer> --start YYYY-MM-DD [--ids taipei
   third while another of the stop's days has one: that day takes the nearest place of a day with three or more
   (never one the day-places check below would send back: a place a ride away from it). The day a later stop is
   reached is one of its days too when its ride leaves the afternoon free (leaving by mid-morning, plan-checks.json
-  leave_at, a ride of at most arrival_ride_max_min by the leg's time, else the slow end of its estimate; the leg then
-  says "leave by mid-morning, arrive around <time>"): it takes places once the stop has two with their own page for each of its days,
-  that day counted, as days of two near each other that the day-places check passes where the full days alone pass;
+  leave_at, a ride of at most arrival_ride_max_min by the time its page gives, and the leg then says "leave by
+  mid-morning, arrive around <time>", else by the slow end of its estimate: no hour then, and the plan says that day
+  rests on a guess, JSON "on_an_estimate"): it takes places once the stop has two with their own page for each of its
+  days, that day counted, as days of two near each other that the day-places check passes where the full days alone pass;
   until then it is not one of the stop's days to see, and the plan says what it still needs. A full day that gets sourced
   places gets a text from them instead of "Day in …": their names, the first with its "why" (the reason its page
   gives), ≤ 140 characters. A trip of several stops ends with the departure, the day after the last night ("depart":
@@ -93,13 +94,16 @@ export const help = `plan <dir> --stops <layer> --start YYYY-MM-DD [--ids taipei
   reply to say. The stay or route for the reply, with its dates and the "Assumed:" line they
   need, is in the JSON too ("for_the_reply"), and with --sights the days for the reply, each with its places as the
   map has them ("days_for_the_reply").
-  --day "<their words>: <id>,<id>,…" (once per day): a day the person described ("one day around the old town and the
-  castle"): those places (ids of the plan's layers of places to see, or <layer>:<id>) share one day, the stop's first
-  full day free of another, whatever their areas, and its text starts with their words; the stop's other places fill
-  its other days. The day a later stop is reached takes a described day, or the stop's other places, only when it is
-  one of its days to see (after a short ride, above); with no day left, those places are on no day, and said. The
-  plan keeps them ("together"), so the same command run again without --day keeps that day (--day "" takes it off);
-  uw validate warns while they sit on different days, or on none.`;
+  --day "<their words>: <id>,<id>,…" (once per day, in the person's order): a day the person described ("one day
+  around the old town and the castle"): those places (ids of the plan's layers of places to see, or <layer>:<id>)
+  share one day, whatever their areas, and its text starts with their words; the stop's other places fill its other
+  days. Words that start with "day N" ("day 1 the old town": they said "the first day", or its date) take the plan's
+  day N, as uw set <dir> plan:day<N> counts them (its text leaves the number out); the others, by date in the order
+  given, the stop's first full days free of another. A number the plan does not have, one given twice, or a travel
+  day's is said, and that day goes with the others. The day a later stop is reached takes a described day, or the
+  stop's other places, only when it is one of its days to see (after a short ride, above); with no day left, those
+  places are on no day, and said. The plan keeps them ("together"), so the same command run again without --day keeps
+  that day (--day "" takes it off); uw validate warns while they sit on different days, or on none.`;
 
 /** A plan `uw plan` wrote while it refused days short of places: the days as they were, with how it was asked for
  *  ("draft": its arguments, `inputs`, planInputs' of the places it was made of, and `texts`, textKey's of the day texts
@@ -397,24 +401,25 @@ export function daysForReply(plan) {
   }).filter(Boolean).join(' | ');
 }
 
+/** A day's item that is a ride, as uw plan writes one: its sign first ("🚆 Porto → Lisbon · 3h10"). */
+const RIDE = /^[\u{1F680}-\u{1F6FF}\u26F4\u2708]\uFE0F? .+ → ./u;
 /** The days for the reply as the plan stands, whatever changed it since uw plan (uw set, a hand edit, an Undo): every
- *  day by its title, each place on it with its source (the publisher its item links) or "(not checked)" (no page, or
- *  its item says so), a full day with none "nothing to see yet", a travel day with none "travel day", the departure
- *  day as it is titled. What uw validate prints for the reply to copy: a reply's days once differed from the Plan tab.
- *  Pure; exported for the tests. */
-export function daysAsTheyStand(plan) {
+ *  day by its title, each item on it but the base and the rides, pinned or not and in any layer, with its source (the
+ *  publisher it links) or "(not checked)" (no page, or it says so), a full day with none "nothing to see yet", a travel
+ *  day with none "travel day", the departure day as it is titled. What uw validate prints for the reply to copy: a
+ *  reply's days once differed from the Plan tab, and then left out a workshop written on its day with only its link.
+ *  `nameOf(ref)`: a pin's name, for an item with no text of its own. Pure; exported for the tests. */
+export function daysAsTheyStand(plan, nameOf = () => null) {
   const days = Array.isArray(plan?.days) ? plan.days : [];
-  const layers = Array.isArray(plan?.sights) && plan.sights.length ? plan.sights : null;
   const full = new Set(fullDays(days));
-  const isLeg = (it) => /^\S+ .+? → .+/.test(String(it?.text || '')) && !layers?.includes(it?.ref?.layer);
   const source = (it) => {
     if (it.check === NOT_CHECKED || typeof it.url !== 'string' || !/^https?:\/\//.test(it.url)) return 'not checked';
     if (typeof it.source === 'string' && it.source.trim()) return it.source.trim();
     try { return new URL(it.url).hostname.replace(/^www\./, ''); } catch { return 'not checked'; }
   };
   return days.map((d) => {
-    const places = (Array.isArray(d?.items) ? d.items : []).filter((it) => it?.ref && !/^Base: /.test(String(it.text || ''))
-      && (layers ? layers.includes(it.ref.layer) : !isLeg(it))).map((it) => `${it.text} (${source(it)})`);
+    const places = (Array.isArray(d?.items) ? d.items : []).map((it) => [it, it?.text || (refOf(it?.ref) && nameOf(refOf(it.ref)))])
+      .filter(([, text]) => text && !/^Base: /.test(text) && !RIDE.test(text)).map(([it, text]) => `${text} (${source(it)})`);
     const title = String(d?.title || '');
     if (places.length) return `${title}: ${places.join(', ')}`;
     if (isDepartDay(d)) return title;
@@ -437,6 +442,20 @@ export function describedDays(plan, keep = null) {
     }
     return { title: typeof t.title === 'string' ? t.title : null, refs, on: [...new Set(at.values())], off: refs.filter((r) => !at.has(r)), at };
   }).filter((t) => t.refs.length);
+}
+
+/** The plan's day the words of a day the person described start with ("day 2 the beach": 2, as uw set … plan:day2
+ *  counts them), or null. */
+const DAY_N = /^day\s*(\d{1,3})\b[\s,:.;\u2013\u2014-]*/i;
+const dayNamed = (words) => { const m = DAY_N.exec(String(words ?? '')); return m ? Number(m[1]) : null; };
+/** Why a day the person described (describedDays' entry) is not on the day its words name: { day, why }, or null when
+ *  it is, or they name none. `all`: every described day, `days`: the plan's. Pure; exported for the tests. */
+export function dayNotTheirs(t, all, days) {
+  const n = dayNamed(t.title), d = days[n - 1];
+  if (n == null || (d && t.on.includes(String(d.title)))) return null;
+  if (!d) return { day: n, why: `the plan has ${days.length} day${days.length === 1 ? '' : 's'}` };
+  const taken = all.some((o) => o !== t && dayNamed(o.title) === n && o.on.includes(String(d.title)));
+  return { day: n, why: taken ? 'another day they described has it' : `that is ${String(d.title).includes('→') ? 'a travel day, ' : ''}${d.title}` };
 }
 
 /** Where the places of a day the person described are (describedDays' entry; `nameOf(ref)`: a place's name): "sit on
@@ -866,11 +885,12 @@ export function buildPlan({ stops: stopsIn, nights: nightsIn, start, legs = [], 
   let carry = null; // a travel day that goes on through a 0-night stop (A → B → C on one date)
   let rideIn = null; // the ride into the next stop, when its travel day is that one leg
   let rideInText = null; // and how the plan says it: its sourced time, or the estimate's range ("2–3.5 h, an estimate")
+  let rideGuessed = false; // and whether no page gave its time
   for (let i = 0; i < stops.length; i++) {
     const s = stops[i], n = nights[i];
     const city = cityOf(s.props);
-    const visit = { stop: s.id, s, arrive: null, full: [], first: i === 0, ride: i > 0 ? rideIn : null, rideText: i > 0 ? rideInText : null };
-    rideIn = null; rideInText = null;
+    const visit = { stop: s.id, s, arrive: null, full: [], first: i === 0, ride: i > 0 ? rideIn : null, rideText: i > 0 ? rideInText : null, guessed: i > 0 && rideGuessed };
+    rideIn = null; rideInText = null; rideGuessed = false;
     if (i === 0 && n === 0 && stops.length === 1) {
       // one day in one place
       visit.arrive = { title: `${fmtDay(next())} · ${city}`, time: 10, time_hint: true, focus: focusOf(s), text: `Day in ${city}.`, items: [] };
@@ -897,8 +917,9 @@ export function buildPlan({ stops: stopsIn, nights: nightsIn, start, legs = [], 
       const bn = nights[i + 1];
       const through = bn === 0 && i + 1 < stops.length - 1;
       // a ride that leaves the afternoon free (leaving by mid-morning: the day is one of the next stop's days to see)
-      // says when it arrives, from its sourced time or the slow end of its estimate
-      const arrives = !carry && !through && bn > 0 ? arrivalLine(legMinutes(lp, s, b)) : null;
+      // says when it arrives when a page gave its time; a guess gives no hour (a mountain line of most of a day read
+      // "about 1.5–2.5 h … arrive around 12:45", and the guide had the reply repeat the hour)
+      const arrives = lp.duration && !carry && !through && bn > 0 ? arrivalLine(legMinutes(lp, s, b)) : null;
       const legText = `${lp.emoji || '🚆'} ${city} → ${bCity}${lp.duration ? ` · ${lp.duration}${lp.duration_source ? ` (${lp.duration_source})` : ''}` : legEstimate(lp, s, b)}${arrives ? ` · ${arrives}` : ''}`;
       // a timetable is linked only from what a page or the lookup gave the leg (uw legs: its --source-url, or the
       // stations' operator's site from OpenStreetMap); else the leg says "check the timetable" with no link
@@ -913,6 +934,7 @@ export function buildPlan({ stops: stopsIn, nights: nightsIn, start, legs = [], 
           rideIn = legMinutes(lp, s, b);
           const e = lp.duration ? null : legGuess(lp, s, b);
           rideInText = lp.duration ? String(lp.duration) : e ? `${rangeText(e.min, e.max)}, an estimate` : null;
+          rideGuessed = !lp.duration;
         }
       }
       if (!through) carry = null;
@@ -931,41 +953,49 @@ export function buildPlan({ stops: stopsIn, nights: nightsIn, start, legs = [], 
   const placedOn = new Map(); // day → the sight features placed on it (for its text)
   const heldOn = new Map(); // day → the words the person described it in (uw plan --day), or null
   const noDay = []; // the places no day to see of their stop had room for: the days the person described took them
-  for (const v of visits) {
-    const visitsOfStop = visits.filter((x) => x.stop === v.stop).length;
-    const share = Math.ceil((pool.get(v.stop) || []).length / visitsOfStop);
-    let mine = (pool.get(v.stop) || []).filter((f) => !used.has(f.properties.id)).slice(0, share);
-    const base = baseOf(v.s);
-    // the day the stop is reached is one of its days to see on the trip's first day, after a short ride (below), and at a
-    // stop with no full day (that day is its day, whatever the ride); never the day of a longer ride
-    const arriveSees = !!v.arrive && (v.first || shortRide(v) || !v.full.length);
-    // the places the person described together ("one day around the old town and the castle": uw plan --day) share one
-    // day, the stop's first full day no other such group has (else the day it is reached, when that is one of its days
-    // to see), in walking order from the base, whatever their areas; the stop's other places fill its other days by
-    // area. A plan split a day the person described over the first day and the last; another put a second one on the
-    // travel day of a ride of 6.5-10.5 h
-    const held = new Set();
-    for (const t of together) {
-      const members = mine.filter((f) => t.refs.has(`${f._layer}:${f.properties.id}`));
-      if (!members.length) continue;
-      const day = [...v.full, ...(arriveSees ? [v.arrive] : [])].find((d) => d && !held.has(d) && !heldOn.has(d));
-      if (!day) break;
-      held.add(day);
-      heldOn.set(day, t.title || null);
-      for (const f of loopOrder(members, base)) {
-        day.items.push(sightItem(f)); used.add(f.properties.id);
-        if (!placedOn.has(day)) placedOn.set(day, []);
-        placedOn.get(day).push(f);
-      }
+  // a stop's days to see on a visit: its full days, then the day it is reached on the trip's first day, after a short
+  // ride (below), and at a stop with no full day (that day is its day, whatever the ride); never the day of a longer ride
+  const daysToSee = (v) => [...v.full, ...(v.arrive && (v.first || shortRide(v) || !v.full.length) ? [v.arrive] : [])];
+  // the places the person described together ("one day around the old town and the castle": uw plan --day) share one
+  // day, in walking order from the base, whatever their areas; the stop's other places fill its other days by area. The
+  // days go out in the order given: words that start with "day N" take the plan's day N when it is one of their stop's
+  // days to see, the others its first full days free of another (else the day it is reached), by date. A plan split a
+  // day the person described over the first day and the last; another put a second one on the travel day of a ride of
+  // 6.5-10.5 h; another put the last of three on the first day; a city visited twice had half of one on each visit
+  const described = new Set();
+  for (const [stop, feats] of pool) {
+    const there = visits.filter((v) => v.stop === stop), free = there.flatMap(daysToSee);
+    const groups = together.map((t) => ({ title: t.title, mine: feats.filter((f) => t.refs.has(`${f._layer}:${f.properties.id}`) && !described.has(f) && described.add(f)) }))
+      .filter((g) => g.mine.length);
+    for (const g of groups) {
+      const i = free.indexOf(days[dayNamed(g.title) - 1]);
+      if (i >= 0) [g.day] = free.splice(i, 1);
     }
-    if (held.size) mine = mine.filter((f) => !used.has(f.properties.id));
-    const freeFull = v.full.filter((d) => !held.has(d));
-    const freeArrive = v.arrive && !held.has(v.arrive) ? v.arrive : null;
+    const rest = groups.filter((g) => !g.day);
+    free.slice(0, rest.length).sort((a, b) => days.indexOf(a) - days.indexOf(b)).forEach((d, i) => { rest[i].day = d; });
+    for (const { title: words, mine, day } of groups) {
+      if (!day) { noDay.push(...mine.map((f) => `${f._layer}:${f.properties.id}`)); continue; }
+      // (the day has its date: its text leaves the number out)
+      heldOn.set(day, String(words ?? '').replace(DAY_N, '') || null);
+      placedOn.set(day, loopOrder(mine, baseOf(there[0].s)));
+      day.items.push(...placedOn.get(day).map(sightItem));
+    }
+  }
+  for (const v of visits) {
+    // the stop's other places, shared by its visits that still have a day to see
+    const there = visits.filter((x) => x.stop === v.stop), open = there.filter((x) => daysToSee(x).some((d) => !heldOn.has(d)));
+    if (open.length ? !open.includes(v) : v !== there[0]) continue;
+    const others = (pool.get(v.stop) || []).filter((f) => !described.has(f));
+    const mine = others.filter((f) => !used.has(f.properties.id)).slice(0, Math.ceil(others.length / (open.length || 1)));
+    const base = baseOf(v.s);
+    const freeFull = v.full.filter((d) => !heldOn.has(d));
+    const freeArrive = v.arrive && !heldOn.has(v.arrive) ? v.arrive : null;
+    const held = freeFull.length < v.full.length || (!!v.arrive && !freeArrive);
     // the day a later stop with full days is reached may be one of its days (after a short ride, below): what it still
     // needs, two that count for it and each of its free full days (`days`; the days the person described have theirs)
     const afterRide = !!freeArrive && shortRide(v) && v.full.length > 0;
     const need = 2 * (freeFull.length + 1);
-    const unfilled = (have, apart = []) => ({ have, need, apart, ...(held.size ? { days: freeFull.length + 1, described: true } : {}) });
+    const unfilled = (have, apart = []) => ({ have, need, apart, ...(held ? { days: freeFull.length + 1, described: true } : {}) });
     if (!mine.length) { if (afterRide) v.unfilled = unfilled(0); continue; }
     // the stop's free full days; with none (the days the person described took them), the day it is reached only when
     // that is one of its days to see: the trip's first day, or the only day of a stop with no full day (after a short
@@ -1037,7 +1067,7 @@ export function buildPlan({ stops: stopsIn, nights: nightsIn, start, legs = [], 
     // (a stop with no full day has its places on the day it is reached, whatever the ride: that day is its day)
     else if (v.arrive && (shortRide(v) || !v.full.length)) {
       row.days.push(v.arrive.title);
-      row.after_ride.push({ title: v.arrive.title, min: v.ride == null ? null : Math.round(v.ride), ...(v.rideText ? { text: v.rideText } : {}), full: v.full.length, ...(v.unfilled ? { unfilled: v.unfilled } : {}) });
+      row.after_ride.push({ title: v.arrive.title, min: v.ride == null ? null : Math.round(v.ride), ...(v.rideText ? { text: v.rideText } : {}), full: v.full.length, ...(v.guessed ? { guessed: true } : {}), ...(v.unfilled ? { unfilled: v.unfilled } : {}) });
     }
     else if (v.arrive && !v.first) row.ride_days.push({ title: v.arrive.title, min: v.ride == null ? null : Math.round(v.ride), ...(v.rideText ? { text: v.rideText } : {}) });
     row.days.push(...v.full.map((d) => d.title));
@@ -1059,6 +1089,8 @@ const placeCounts = (f) => f?.properties?.asked === true || /^https?:\/\//i.test
  *  plan says what that day still needs (more places with a page of their own, or ones that make its days near each
  *  other) and what the reply says meanwhile. A plan gave the second of two cities one day of the four, and neither it
  *  nor the reply said so; then it counted that city's day of the ride, with nothing on it, as one of its two.
+ *  A day that counts only because its ride was guessed short is said, with the timetable to check first (a guess put
+ *  two places on the day of a ride that takes most of it, and "2 of 2" said nothing of it).
  *  `expected`: expectOf's; `propsOf(stop id)`: the stop's properties. → { lines, json }. Pure; exported for the tests. */
 export function stopDaysReport(built, { expected = [], propsOf = () => null, sightLayers = [] } = {}) {
   // a day with a place to see on it
@@ -1068,7 +1100,8 @@ export function stopDaysReport(built, { expected = [], propsOf = () => null, sig
     // the day it is reached after a short ride, with nothing on it yet (a stop with no full day has its places on that
     // day, whatever the ride: it is its day)
     const empty = sightLayers.length ? r.after_ride.filter((x) => x.full > 0 && !placed(x.title)) : [];
-    return { ...r, days: r.days.filter((t) => !empty.some((x) => x.title === t)), after_ride: r.after_ride.filter((x) => !empty.includes(x)), empty,
+    const after = r.after_ride.filter((x) => !empty.includes(x));
+    return { ...r, days: r.days.filter((t) => !empty.some((x) => x.title === t)), after_ride: after, empty, guessed: after.filter((x) => x.guessed && x.full > 0).map((x) => x.title),
       expected: e && Number.isInteger(e.nights) && e.nights > 0 ? e.nights : null };
   });
   if (!rows.length) return null;
@@ -1083,6 +1116,8 @@ export function stopDaysReport(built, { expected = [], propsOf = () => null, sig
   const first = `Days to see at each stop${rows.some((r) => r.expected != null) ? ', against the nights the map expects' : ''}: `
     + `${rows.map((r) => `${r.name} ${r.days.length}${r.expected != null ? ` of ${r.expected}` : ''}${r.days.length ? ` (${r.days.map(date).join(', ')})` : ''}`).join(' · ')}.`;
   const lines = [first];
+  const guessed = rows.flatMap((r) => r.guessed.map((t) => `${date(t)} (${r.name})`));
+  if (guessed.length) lines.push(`${and(guessed)} ${guessed.length === 1 ? 'counts as a day to see only if its ride is' : 'count as days to see only if their rides are'} as short as estimated: say so in the reply, and to check the timetable first.`);
   // fewer than the map expects: the day the stop is reached goes to the ride (or its nights are fewer)
   for (const r of rows.filter((x) => x.expected != null && x.days.length < x.expected && !x.empty.length)) {
     const rides = r.ride_days.map((x) => `${date(x.title)} goes to ${ride(x)}`);
@@ -1105,7 +1140,7 @@ export function stopDaysReport(built, { expected = [], propsOf = () => null, sig
       + `While the turn has time, ${add}, then run this command again; else say that split in the reply ("${r.name}: ${count(r.days.length)} to see, ${date(a.title)} is the ride there").`);
   }
   return { lines, json: rows.map((r) => ({ stop: r.stop, name: r.name, days: r.days.length, ...(r.expected != null ? { expected: r.expected } : {}), on: r.days,
-    ...(r.after_ride.length ? { after_ride: r.after_ride.map((x) => x.title) } : {}),
+    ...(r.after_ride.length ? { after_ride: r.after_ride.map((x) => x.title) } : {}), ...(r.guessed.length ? { on_an_estimate: r.guessed } : {}),
     ...(r.empty.length ? { nothing_yet: r.empty.map((x) => ({ title: x.title, has: x.unfilled?.have ?? 0, needs: x.unfilled?.need ?? 2 * (x.full + 1) })) } : {}),
     ...(r.ride_days.length ? { ride_days: r.ride_days } : {}) })) };
 }
@@ -1371,11 +1406,28 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   if (frame.length) {
     try { view = (await fitView(site, { layers: frame.join(',') })).view; } catch (e) { out.warn(`could not frame the trip's places (${e.message}); run: uw fit ${args._[0]}`); }
   }
+  const feats = new Map([...[...legs, ...stays, ...sights].map((f) => [`${f._layer}:${f.properties?.id}`, f]), ...sfc.features.map((f) => [`${stopLayer}:${f.properties?.id}`, f])]);
+  const pool = poolSights(stops, sights);
+  const keyOf = (f) => `${f._layer}:${f.properties?.id}`;
+  const nameOf = (f) => f.properties.name_en || f.properties.name || f.properties.id;
+  const refName = (r) => { const f = feats.get(r); return f ? nameOf(f) : r.slice(r.indexOf(':') + 1); };
+  // the days the person described, each on one day (or why not), and a day their words name that could not be theirs
+  const described = describedDays(plan).map((t, i, all) => ({ ...t, not_day: dayNotTheirs(t, all, plan.days) }));
+  const describedLine = (t) => {
+    const who = t.title ? ` ("${t.title}")` : '', not = t.not_day ? ` (not day ${t.not_day.day}: ${t.not_day.why}; say so in the reply)` : '';
+    if (t.on.length === 1 && !t.off.length) return `The day the person described${who} is ${t.on[0]}, with each of its places${not}.`;
+    const many = [...pool.values()].filter((fs) => fs.some((f) => t.refs.includes(keyOf(f)))).length > 1;
+    const twice = t.refs.filter((r) => described.some((o) => o !== t && o.refs.includes(r))).map(refName);
+    return `The places the person described together${who} ${describedWhere(t, refName)}${not}: `
+      + (t.on.length > 1 ? !many && twice.length ? `${twice.join(', ')} ${twice.length === 1 ? 'is' : 'are'} in another day they described too (name each place in one --day).`
+        : 'they lie at more than one stop of the trip: a day the person described is the places of one stop (--day names those).'
+        : `their stop has no day to see free of another day the person described${stops.length > 1 ? ' (the day a stop is reached after a long ride is the ride\'s)' : ''}: give the stop a night more, or say so in the reply.`);
+  };
   if (refusal) {
     // what the refusal says, and that the days are on the map as they are for now (the days for a reply that cannot
     // wait: each short day named, "nothing to see yet" or with its one place)
     if (out.json) process.stdout.write(JSON.stringify({ ...refusal.json, draft: true, days_for_the_reply: daysForReply(plan), ...(keptTexts.length ? { kept_texts: keptTexts } : {}) }, null, 2) + '\n');
-    console.error([...refusal.lines, ...(stopDays ? stopDays.lines : []), ...textLines].join('\n'));
+    console.error([...refusal.lines, ...described.filter((t) => t.not_day).map(describedLine), ...(stopDays ? stopDays.lines : []), ...textLines].join('\n'));
     return 2;
   }
   const totalN = nights.reduce((a, b) => a + b, 0);
@@ -1385,17 +1437,14 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   const daysLine = sightLayers.length ? daysForReply(plan) : '';
   const gaps = emptyPlanDays(plan);
   const drafted = plan.days.filter((d, i) => (i > 0 || plan.days.length === 1) && !SKELETON_DAY.test(String(d.text || '')) && !/^(Arrive in|Leave |Travel day)/.test(String(d.text || ''))).length;
-  const feats = new Map([...[...legs, ...stays, ...sights].map((f) => [`${f._layer}:${f.properties?.id}`, f]), ...sfc.features.map((f) => [`${stopLayer}:${f.properties?.id}`, f])]);
   const misplaced = dayPlaceWarnings(plan, (r) => feats.get(`${r.layer}:${r.id}`) || null);
-  const described = describedDays(plan);
   // places that fit no day (more than --per-day of a layer on every day of their stop): say so, never drop them quietly;
   // a place the person named is never left out of the reply (it is off the plan only when the places they named fill
   // every day of its kind)
-  const offPlan = [...poolSights(stops, sights).values()].flat().filter((f) => !onPlan.has(`${f._layer}:${f.properties?.id}`));
+  const offPlan = [...pool.values()].flat().filter((f) => !onPlan.has(`${f._layer}:${f.properties?.id}`));
   // places no day to see had room for because the days the person described took their stop's days (the day a stop is
   // reached after a long ride is the ride's): said apart, with what to do
   const noDay = new Set(built.no_day || []);
-  const keyOf = (f) => `${f._layer}:${f.properties?.id}`;
   const heldOff = offPlan.filter((f) => noDay.has(keyOf(f)));
   const left = offPlan.filter((f) => f.properties?.asked !== true && !noDay.has(keyOf(f)));
   // a place the person named on no day: no room (the places they named fill every day of its kind), or far from every
@@ -1403,8 +1452,6 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   const namedOff = sights.filter((f) => f.properties?.asked === true && !onPlan.has(`${f._layer}:${f.properties?.id}`));
   const namedNoRoom = namedOff.filter((f) => !noDay.has(keyOf(f)));
   const far = (f) => !offPlan.includes(f);
-  const nameOf = (f) => f.properties.name_en || f.properties.name || f.properties.id;
-  const refName = (r) => { const f = feats.get(r); return f ? nameOf(f) : r.slice(r.indexOf(':') + 1); };
   // commands still running on this site (lib/running.mjs, read before the days were counted): what they find is not in
   // this plan yet
   const many = running.length > 1;
@@ -1413,17 +1460,13 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   out.result({ ok: true, days: plan.days.length, nights: totalN, route, for_the_reply: forReply, ...(daysLine ? { days_for_the_reply: daysLine } : {}), plan, ...(view ? { view } : {}), ...(misplaced.length ? { day_places: misplaced } : {}), ...(offPlan.length ? { not_on_plan: offPlan.map((f) => `${f._layer}:${f.properties.id}`) } : {}),
     ...(namedOff.length ? { named_not_on_plan: namedOff.map((f) => `${f._layer}:${f.properties.id}`) } : {}), ...(keptTexts.length ? { kept_texts: keptTexts } : {}),
     ...(keptShort.length ? { kept_short: keptShort } : {}), ...(stopDays ? { stop_days: stopDays.json } : {}),
-    ...(described.length ? { described_days: described.map((t) => ({ title: t.title, on: t.on, ...(t.off.length ? { off: t.off } : {}) })) } : {}),
+    ...(described.length ? { described_days: described.map((t) => ({ title: t.title, on: t.on, ...(t.off.length ? { off: t.off } : {}), ...(t.not_day ? { not_day: t.not_day } : {}) })) } : {}),
     ...(running.length ? { still_running: running.map((r) => r.label), next: runningNext } : {}) }, [
     runningNext,
     `map.config.json: plan with ${plan.days.length} days (${totalN} nights) from ${args.start}: ` + plan.days.map((d) => d.title).slice(0, 4).join(' | ') + (plan.days.length > 4 ? ' | …' : ''),
     forReply,
     daysLine ? `Days for the reply, as the map has them (no other place; one not checked is said so): ${daysLine}.` : null,
-    // the days the person described, each on one day (or why not)
-    ...described.map((t) => (t.on.length === 1 && !t.off.length ? `The day the person described${t.title ? ` ("${t.title}")` : ''} is ${t.on[0]}, with each of its places.`
-      : `The places the person described together${t.title ? ` ("${t.title}")` : ''} ${describedWhere(t, refName)}: `
-        + (t.on.length > 1 ? 'they lie at more than one stop of the trip: a day the person described is the places of one stop (--day names those).'
-          : `their stop has no day to see free of another day the person described${stops.length > 1 ? ' (the day a stop is reached after a long ride is the ride\'s)' : ''}: give the stop a night more, or say so in the reply.`))),
+    ...described.map(describedLine),
     keptShort.length ? `Kept as ${keptShort.length === 1 ? 'it is' : 'they are'} (planned again with none to add): ${keptShort.map((x) => `${x.title} has one place to see`).join('; ')}. `
       + `Name ${keptShort.length === 1 ? 'that day' : 'each'} in the reply ("<day> has one place to see") and offer to add a place there; uw validate warns of ${keptShort.length === 1 ? 'it' : 'them'} too.` : null,
     ...(stopDays ? stopDays.lines : []),

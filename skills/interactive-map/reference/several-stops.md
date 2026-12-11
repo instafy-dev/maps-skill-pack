@@ -67,16 +67,16 @@ stop's best stay. A 0-night stop shares its travel day ("Tainan → Tainan HSR �
 ("Departure" on the map, "Leave <stop>."): nothing is planned on it; never fill it with places to look complete.
 "N days, D in each" are D days with things to see in each city: D nights a stop (`--expect "A:D,B:D"`), and `uw plan`
 prints "Days to see at each stop". The day a stop is reached is one of its days when its ride leaves the afternoon
-free (leaving by mid-morning, a ride of up to about 3.5 h by its sourced time or the slow end of its estimate; the leg
-says "arrive around <time>"); it takes places once the stop has two with their own page for each of its days. After a
-longer ride that day is the ride's, and the reply says the split as printed, never "D days in each".
+free (leaving by mid-morning, a ride of up to about 3.5 h by its sourced time, or by the slow end of its estimate, as
+the reply then says); it takes places once the stop has two with their own page for each of its days. After a longer
+ride that day is the ride's, and the reply says the split as printed, never "D days in each".
 No `--sights` yet: the places to see come in Phase B, each cited (`uw cite`) before it is pinned, then `uw plan …
 --sights`; planned with `--sights` before any is pinned, every day is short and the plan is refused. Once places to
 see are pinned, the plan takes them with or without `--sights`: never plan again without them to get past a refusal.
-A day the message describes ("a day around the old town of <Stop>") is one day: `--day "<their words>: <id>,<id>"`
-keeps its places on it, its text in their words, also when the plan runs again. It takes one of that stop's days to
-see, never the day of a long ride there; with none left, the plan says which places are on no day, and so does the
-reply (or give the stop a night more).
+A day the message describes ("a day around the old town of <Stop>") is one day, also when the plan runs again:
+`--day "<their words>: <id>,<id>"`, the days in the person's order, the words starting with "day N" when they say
+which ("the first day", "on Friday"). It takes one of that stop's days to see, never the day of a long ride there;
+with none left, the plan says which places are on no day, and so does the reply (or give the stop a night more).
 
 **6. Reconcile, then preview.** `uw validate <site> --signal`. It checks the map against the route ("expect"):
 `asked for but not on the map: <Stop> (2 nights)` or `on the map but in no day of the plan` is an error. Place the

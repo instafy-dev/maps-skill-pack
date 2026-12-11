@@ -90,7 +90,8 @@ The scripts already rate-limit and cache. Don't work around them.
   - the scripts wait and retry (12 s, 35 s) on 504 and fall back to the mirror, all inside the command's time limit
     (`--timeout <s>`; defaults: places 45, areas 45, feel 90; one Overpass call ≤ 90 s over every mirror). A 429
     ("too many requests") is never retried: that mirror is not asked again this turn by any command, at least until
-    its Retry-After. Past the limit the command exits 4 with one `skipped: …` line
+    its Retry-After (only the short lookup of a pin's district refused: not asked for districts again).
+    Past the limit the command exits 4 with one `skipped: …` line
     (files and config stay valid; a mirror that hung is tried last, and one that refused or failed is skipped, for
     its cooldown, by every command: the shared lookup health file). Do other steps; retry in a later turn;
   - `places` for kinds with a reverse-search tag (`cafe`, `mrt_station`, `train_station`, `supermarket`, `convenience`,
