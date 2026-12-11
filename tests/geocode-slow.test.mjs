@@ -30,7 +30,7 @@ before(async () => { await writeRegistryCache(cache); mock = await startMock(); 
 after(() => { mock?.close?.(); mock?.server.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
 test('Photon hangs: geocode says how to go on, the map is built without a centre, hotels come from the register at once', { timeout: 90000 }, async () => {
-  const site = await run(['new', 'trip', '--title', 'Taipei by rail']);
+  const site = await run(['new', 'trip', '--asked', '', '--title', 'Taipei by rail']);
   assert.equal(site.code, 0, site.err);
 
   const g = await run(['geocode', 'Da\'an, Taipei', '--timeout', '3']);

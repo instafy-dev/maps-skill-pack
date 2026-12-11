@@ -79,7 +79,7 @@ const addAlcazar = (site, url, more = [], opts = {}) => uw(['add-point', site, '
 
 test('uw add-point reads a source_url no uw cite read itself, as uw cite would, and pins the place; a page it cannot read (HTTP 404) is refused before any lookup, with why', async () => {
   const site = 'sv';
-  assert.equal((await uw(['new', site, '--title', '3 days in Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', '3 days in Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
   const home = `${mock.url}/`, gone = `${mock.url}/en/`;
 
   // the /en/ page, never read: read now, as uw cite would; it is gone (HTTP 404), so it is refused, and nothing is
@@ -115,7 +115,7 @@ test('uw add-point reads a source_url no uw cite read itself, as uw cite would, 
 
 test('uw set reads a new source_url no uw cite read itself and takes it; one it cannot read is refused, nothing changed', async () => {
   const site = 'sv-set';
-  assert.equal((await uw(['new', site, '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
   assert.equal((await uw(['add-point', site, '--layer', 'sights', '--at', '-5.990183,37.383211', '--name', 'Real Alcázar', '--id', 'alcazar'])).code, 0);
   const visit = `${mock.url}/visit/`, gone = `${mock.url}/visit/tickets-gone/`;
   // a page that is gone: read, refused with why, the place as it was
@@ -147,7 +147,7 @@ test('uw set reads a new source_url no uw cite read itself and takes it; one it 
 // changed)
 test('uw add-point and uw set refuse a source uw cite found is not a page (an image), naming what it is; nothing added or changed', async () => {
   const site = 'sv-photo';
-  assert.equal((await uw(['new', site, '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
   const photo = `${mock.url}/patio.jpg`;
   const cite = await uw(['cite', photo, '--grep', 'Alcázar']);
   assert.equal(cite.code, 2, cite.out + cite.err);
@@ -175,7 +175,7 @@ test('uw add-point and uw set refuse a source uw cite found is not a page (an im
 
 test('with every cache off nothing read is kept, so nothing is read or refused; a uw handoff --apply step is judged by the handoff\'s source check', async () => {
   const site = 'sv-off';
-  assert.equal((await uw(['new', site, '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
   const off = await addAlcazar(site, `${mock.url}/never-read/`, [], { env: { UW_NO_CACHE: '1' } });
   assert.equal(off.code, 0, off.out + off.err);
   const step = await uw(['add-point', site, '--layer', 'food', '--at', '-6.002979,37.386201', '--name', 'Mercado de Triana', '--id', 'triana', '--props-file', '-'],
@@ -193,7 +193,7 @@ test('with every cache off nothing read is kept, so nothing is read or refused; 
 // refused as unread, and every place with a page with it. As with every cache off, nothing is refused there
 test('where nothing uw cite reads can be kept, a page it read is not refused as unread', { skip: process.getuid?.() === 0 ? 'root writes a read-only folder' : false }, async () => {
   const site = 'sv-kept';
-  assert.equal((await uw(['new', site, '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
   const locked = path.join(tmp, 'locked-cache');
   fs.mkdirSync(locked);
   fs.chmodSync(locked, 0o555);

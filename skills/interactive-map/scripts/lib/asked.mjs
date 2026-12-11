@@ -5,21 +5,38 @@
 // fails while a place on the list is neither pinned nor listed "Not found yet", naming the lookup to run, and a mark
 // "asked" goes only on a place of the list (cmd-geocode.mjs, cmd-set.mjs). Pure but for reading the site's layers.
 import { queryLabel } from './registry-geo.mjs';
-import { sameNamed } from './names.mjs';
+import { sameNamed, sameName, nameKey } from './names.mjs';
 import { UsageError } from './util.mjs';
 
-/** "Wawel Castle, Kazimierz Synagogue" (or a list) → [{ name }]: each place once, in the order given. Commas,
- *  semicolons and new lines separate them; a name is at most 80 characters. */
+/** "Wawel Castle, Kazimierz Synagogue" (or a list) → [{ name }]: each place once (case and accents folded), in the
+ *  order given. Commas, semicolons and new lines separate them; a name is at most 80 characters. */
 export function parseAsked(raw) {
   if (raw == null || raw === '') return [];
   const list = (Array.isArray(raw) ? raw : String(raw).split(/[,;\n]/)).map((x) => String(x ?? '').trim()).filter(Boolean);
   const out = [];
   for (const name of list) {
     if (name.length > 80) throw new UsageError(`--asked: "${name.slice(0, 40)}…" is not a place's name (at most 80 characters; separate places with commas)`);
-    if (!out.some((o) => o.name.toLowerCase() === name.toLowerCase())) out.push({ name });
+    if (!out.some((o) => sameName(o.name, name))) out.push({ name });
   }
   return out;
 }
+
+/** The places of the list that are one of the map's stops (`stops`: the names its stops go by, the stops it expects):
+ *  a trip's own city is that stop, never a place the person named to see. A map kept its city "Gdańsk" as a place the
+ *  person named, its check never took the stop "Gdańsk" for it, and the turn pinned the city as a sight to pass it.
+ *  → { kept: [entries], dropped: [{ name, stop }] }. Pure. */
+export function withoutStops(list, stops = []) {
+  const kept = [], dropped = [];
+  for (const a of list) {
+    const stop = stops.find((s) => typeof s === 'string' && sameName(s, a?.name));
+    if (stop) dropped.push({ name: a.name, stop }); else kept.push(a);
+  }
+  return { kept, dropped };
+}
+/** The line that says so: the stop is that place. */
+export const droppedStopsLine = (dropped) => (!dropped.length ? null
+  : `Not kept among the places the person named: ${dropped.map((d) => `"${d.name}"${nameKey(d.stop) === nameKey(d.name) && d.stop !== d.name ? ` (the stop "${d.stop}")` : ''}`).join(', ')}: `
+    + `${dropped.length === 1 ? 'it is one of the map\'s stops, and the stop is that place' : 'each is one of the map\'s stops, and the stop is that place'} (a trip's own city is never a place to see; the places the message names to see are kept).`);
 
 /** The places the person named, as the map keeps them: [{ name, at }] (entries of another shape are not read). */
 export const askedOf = (cfg) => (Array.isArray(cfg?.asked) ? cfg.asked : []).filter((a) => a && typeof a === 'object' && typeof a.name === 'string' && a.name.trim());
@@ -53,11 +70,23 @@ export function namedThisTurn(list, turnStartedMs = null) {
 }
 const SAME_TURN_MS = 10_000;
 
+/** A stop pinned (`names`: the names it goes by): the places of the list that are it leave the list of `cfg`
+ *  (map.config.json, changed in place: no "asked" when none is left). → the line that says so, or null. */
+export function dropStopNames(cfg, names = []) {
+  const list = askedOf(cfg);
+  if (!list.length) return null;
+  const { kept, dropped } = withoutStops(list, names.filter((n) => typeof n === 'string' && n.trim()));
+  if (!dropped.length) return null;
+  if (kept.length) cfg.asked = kept; else delete cfg.asked;
+  return droppedStopsLine(dropped);
+}
+
 /** The places of the list the map has neither pinned (a point of any layer by one of its names) nor listed as not found
  *  yet (map.config.json "missing": an entry by its name or the query it was looked up by, or a later lookup of it,
- *  "also"). `featuresByLayer`: Map(layer → features). → [{ name }] */
-export function askedLeftOut(cfg, featuresByLayer, area = askedArea(cfg)) {
-  const list = askedOf(cfg);
+ *  "also"). A place of the list that is one of the map's stops (`stops`: the names they go by; default: the stops it
+ *  expects) is that stop, on the map (withoutStops). `featuresByLayer`: Map(layer → features). → [{ name }] */
+export function askedLeftOut(cfg, featuresByLayer, area = askedArea(cfg), stops = askedArea(cfg)) {
+  const list = withoutStops(askedOf(cfg), stops).kept;
   if (!list.length) return [];
   const pins = [...featuresByLayer.values()].flat().filter((f) => f?.geometry?.type === 'Point').map((f) => pinNames(f.properties));
   const missing = (Array.isArray(cfg?.missing) ? cfg.missing : []).filter((m) => m && typeof m === 'object')

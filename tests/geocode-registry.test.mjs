@@ -34,7 +34,7 @@ const uw = async (...args) => {
 const cfgOf = (site) => JSON.parse(fs.readFileSync(path.join(tmp, site, 'map.config.json'), 'utf8'));
 const featsOf = (site, layer = 'hotels') => JSON.parse(fs.readFileSync(path.join(tmp, site, 'data', `${layer}.geojson`), 'utf8')).features;
 const NEAR = VIA.join(',');
-const newSite = async (name) => { const r = await uw('new', name, '--title', 't', '--center', '121.5637,25.0375', '--zoom', '14'); assert.equal(r.code, 0, r.err); };
+const newSite = async (name) => { const r = await uw('new', name, '--asked', '', '--title', 't', '--center', '121.5637,25.0375', '--zoom', '14'); assert.equal(r.code, 0, r.err); };
 
 let reg;
 before(async () => {
@@ -207,7 +207,7 @@ test('add-point --source registry: only the registers; refuses low or closed mat
 });
 
 test('add-point outside Taiwan never asks the Taiwan registers', async () => {
-  const r = await uw('new', 'ams', '--title', 't', '--center', '4.8897,52.3740', '--zoom', '14');
+  const r = await uw('new', 'ams', '--asked', '', '--title', 't', '--center', '4.8897,52.3740', '--zoom', '14');
   assert.equal(r.code, 0, r.err);
   const a = await uw('add-point', 'ams', '--layer', 'hotels', '--query', 'Lore Hotel, Taipei', '--near', '4.8897,52.3740');
   assert.equal(a.code, 2, 'nothing found is "not found" (exit 2: a better query may find it), never an error');

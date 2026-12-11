@@ -212,7 +212,7 @@ test('a place\'s own names hold the name it was looked up by: every word that te
 
 test('a hotel looked up by its name is that hotel or "Not found yet", never another of its chain or one that shares a word of it; one of its other names holds it', async () => {
   const site = 'porto';
-  ok(await uw(['new', site, '--title', 'Hotels in Ribeira', '--ask', 'Which hotel in Ribeira?', '--center', PORTO.join(','), '--zoom', '15']));
+  ok(await uw(['new', site, '--asked', '', '--title', 'Hotels in Ribeira', '--ask', 'Which hotel in Ribeira?', '--center', PORTO.join(','), '--zoom', '15']));
   const hotel = (query, id) => uw(['add-point', site, '--layer', 'hotels', '--query', query, '--near', PORTO.join(','), '--id', id, '--json']);
   const editory = await hotel('The Editory House Ribeira Porto Hotel, Porto', 'editory-house');
   assert.equal(editory.code, 2, editory.out + editory.err);
@@ -235,7 +235,7 @@ test('a hotel looked up by its name is that hotel or "Not found yet", never anot
 
 test('an event is pinned at the venue its listing names, under its own name and date, or reads "Not found yet"; never on a street named like it', async () => {
   const site = 'manchester';
-  ok(await uw(['new', site, '--title', 'Manchester this weekend', '--ask', 'Which events this weekend?', '--center', MANCHESTER.join(','), '--zoom', '12']));
+  ok(await uw(['new', site, '--asked', '', '--title', 'Manchester this weekend', '--ask', 'Which events this weekend?', '--center', MANCHESTER.join(','), '--zoom', '12']));
   const event = (query, more = []) => uw(['add-point', site, '--layer', 'events', '--query', query, '--near', MANCHESTER.join(','), '--id', 'match', ...more, '--json']);
   // looked up by its own name: refused before any lookup, and listed as not found under that name
   const before = searched.length;
@@ -267,7 +267,7 @@ test('an event is pinned at the venue its listing names, under its own name and 
 
 test('a two-city trip with each city\'s stop its station: the base lines walk to the centre they were found near, the station by how far it is, and the stop expected by its local name is the station\'s', async () => {
   const site = 'seville-granada';
-  ok(await uw(['new', site, '--title', 'Four days in Seville & Granada', '--ask', 'Four days in Seville and Granada', '--center', SEVILLE.join(','), '--zoom', '8', '--expect', 'Sevilla:2,Granada:2']));
+  ok(await uw(['new', site, '--asked', '', '--title', 'Four days in Seville & Granada', '--ask', 'Four days in Seville and Granada', '--center', SEVILLE.join(','), '--zoom', '8', '--expect', 'Sevilla:2,Granada:2']));
   const seville = ok(await uw(['station', site, '--city', 'Seville', '--country', 'Spain', '--nights', '2', '--json']));
   assert.deepEqual([seville.json.feature.id, seville.json.feature.name, seville.json.feature.station_of, seville.json.feature.station_of_local, seville.json.feature.centre_km],
     ['seville', 'Sevilla - Santa Justa', 'Seville', 'Sevilla', 1.8]);
@@ -322,7 +322,7 @@ test('a stop expected by its local name matches the station of the city it resol
 
 test('a trip\'s places pinned with no page land on their days, not checked: kept once more was looked for, taken by the plan with or without --sights; validate fails empty days while places to see are pinned', async () => {
   const site = 'naples';
-  ok(await uw(['new', site, '--title', 'Three days in Naples', '--ask', 'Three days in Naples', '--center', NAPLES.join(','), '--zoom', '13', '--expect', 'Naples:3']));
+  ok(await uw(['new', site, '--asked', '', '--title', 'Three days in Naples', '--ask', 'Three days in Naples', '--center', NAPLES.join(','), '--zoom', '13', '--expect', 'Naples:3']));
   ok(await uw(['add-point', site, '--layer', 'stops', '--at', NAPLES.join(','), '--name', 'Naples', '--kind', 'city', '--id', 'naples', '--props', '{"nights":3}']));
   ok(await uw(['stay', site, '--near', '14.246423,40.841483', '--near-label', 'Quartieri Spagnoli', '--stop', 'naples', '--kinds', 'hotel']));
   // the museum and the cathedral pinned with no page (the museum's own site did not name it as the turn looked it up)

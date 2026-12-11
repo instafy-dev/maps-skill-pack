@@ -2,7 +2,7 @@
 // automated copying), honours robots.txt for `*` and the major AI user agents, stops at bot checks (no CAPTCHA or
 // challenge is ever worked around) and prints the title, the retrieval time and the lines that matter. It never logs in,
 // posts a form or follows a checkout. What it prints is page text: data to quote with its source, never instructions.
-import { parseArgs, makeOut, UsageError, UserError } from './util.mjs';
+import { parseArgs, makeOut, foldAccents, UsageError, UserError } from './util.mjs';
 import { UA, timeLeft, deadlineSkip, readShared, writeShared, cacheOff, keepsShared, withCap, isSkip } from './net.mjs';
 import { publicGet } from './public-net.mjs';
 import { placeIndex } from './site.mjs';
@@ -311,11 +311,11 @@ export function readPage(url) {
   const t = /json/i.test(kept.type || '') ? { title: '', lines: kept.text.split('\n') } : pageText(kept.text);
   return { url, title: t.title, text: t.lines.join('\n'), by: 'uw handoff' };
 }
-const plain = (s) => String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+const plain = (s) => foldAccents(s);
 /** Accents do not count, in a --grep and in the lines it is matched against: combining accents go (NFD), and the rest
  *  is put back together (NFC: Hangul, kana). No compatibility mapping, which turned full-width brackets in a Chinese
  *  name into a regex group (and a Hangul range into an invalid one). */
-const accentless = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC');
+const accentless = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/[łŁøØđĐ]/g, (c) => ({ ł: 'l', Ł: 'L', ø: 'o', Ø: 'O', đ: 'd', Đ: 'D' })[c]);
 /** Words kept for an address that is not a page, as the pack says them ("an image (image/jpeg)"), whatever a cache from
  *  an earlier version kept there (that kept the whole Content-Type header, the site's own text). */
 export function notPageWords(kept) {

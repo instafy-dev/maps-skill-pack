@@ -30,7 +30,7 @@ const props = (site, layer, id) => JSON.parse(fs.readFileSync(path.join(tmp, sit
 const WHY = 'Alfama\'s lanes and the "old" town, from $5 a tram ride';
 
 function site(name) {
-  assert.equal(uw(['new', name, '--title', 'Lisbon', '--center', '-9.14,38.71', '--zoom', '13']).code, 0);
+  assert.equal(uw(['new', name, '--asked', '', '--title', 'Lisbon', '--center', '-9.14,38.71', '--zoom', '13']).code, 0);
   assert.equal(uw(['add-point', name, '--layer', 'sights', '--at', '-9.13,38.712', '--name', 'Alfama', '--id', 'alfama']).code, 0);
 }
 

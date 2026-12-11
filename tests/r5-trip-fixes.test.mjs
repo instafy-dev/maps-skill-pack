@@ -73,26 +73,29 @@ test('a base far from its station says how far and how; a near one stays quiet; 
   assert.ok(why.startsWith(kept) && /^[^\p{L}\p{N}]/u.test(why.slice(kept.length)), `cut after a whole word: ${kept}`);
 });
 
-test('a leg with no sourced time gets a labelled estimate from its distance, never a bare "check the timetable"', () => {
+test('a leg with no sourced time gets a labelled estimate from its distance, never a bare "check the timetable": a range from the rail distance, not one pace for every line', () => {
+  // the leg's straight line, a little longer by rail; slow and fast paces of its mode
   const est = legEstimate({ mode: 'train', distance_km: 150 });
-  assert.equal(est, ' · about 2 h by train (estimate from 150 km; check the timetable)');
-  assert.equal(legEstimate({ mode: 'hsr', distance_km: 300 }), ' · about 1.5 h by high-speed train (estimate from 300 km; check the timetable)');
+  assert.equal(est, ' · about 1.5–2.5 h by train (estimate from 188 km; check the timetable)');
+  assert.equal(legEstimate({ mode: 'hsr', distance_km: 300 }), ' · about 1.5–2.5 h by high-speed train (estimate from 375 km; check the timetable)');
+  // a leg on its track: the track's length
+  assert.equal(legEstimate({ mode: 'train', track: true, track_km: 257, distance_km: 257 }), ' · about 2–3 h by train (estimate from 257 km of track; check the timetable)');
   // no route length: the straight line between the stops, a little longer by rail
   const a = stop('a', 'A', [121.6010, 23.9927]), b = stop('b', 'B', [121.1238, 22.7937]);
-  assert.match(legEstimate({}, a, b), /^ · about [\d.]+ h by train \(estimate from 1\d\d km; check the timetable\)$/);
+  assert.match(legEstimate({}, a, b), /^ · about [\d.]+–[\d.]+ h by train \(estimate from 1\d\d km; check the timetable\)$/);
   // nothing to go on: the old wording
   assert.equal(legEstimate({ mode: 'flight' }), ' · times: check the timetable');
   const plan = buildPlan({ stops: [a, b], nights: [1, 1], start: '2026-10-27' });
   const leg = plan.days.find((d) => d.title.includes('→')).items[0].text;
-  assert.match(leg, /A → B · about [\d.]+ h by train \(estimate/);
+  assert.match(leg, /A → B · about [\d.]+–[\d.]+ h by train \(estimate/);
 });
 
 test('uw new refuses an ask longer than the heading holds instead of cutting it', async () => {
   const long = 'Two weeks around an island by train, with a hotel in each town: can you plan the route, stays and trains?';
-  const r = await uw(['new', 'long-ask', '--title', 'Taiwan by train', '--ask', long]);
+  const r = await uw(['new', 'long-ask', '--asked', '', '--title', 'Taiwan by train', '--ask', long]);
   assert.equal(r.code, 2, r.err);
   assert.match(r.err, /write the question yourself in ≤ 70/);
-  const ok = await uw(['new', 'short-ask', '--title', 'Taiwan by train', '--ask', 'Two weeks in Taiwan by train']);
+  const ok = await uw(['new', 'short-ask', '--asked', '', '--title', 'Taiwan by train', '--ask', 'Two weeks in Taiwan by train']);
   assert.equal(ok.code, 0, ok.err);
   assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, 'short-ask', 'map.config.json'), 'utf8')).description, 'Two weeks in Taiwan by train');
 });
@@ -116,7 +119,7 @@ async function mockOverpass() {
 }
 
 test('a refused place lookup is an outage (exit 4), not "no station by that name" (exit 2)', async () => {
-  assert.equal((await uw(['new', 'outage', '--title', 'Taiwan', '--center', '121.0,23.7', '--zoom', '7'])).code, 0);
+  assert.equal((await uw(['new', 'outage', '--asked', '', '--title', 'Taiwan', '--center', '121.0,23.7', '--zoom', '7'])).code, 0);
   const photon = `http://127.0.0.1:${await closedPort()}`;
   const overpass = `http://127.0.0.1:${await closedPort()}/api/interpreter`;
   const wikipedia = `http://127.0.0.1:${await closedPort()}`;
@@ -130,7 +133,7 @@ test('a refused place lookup is an outage (exit 4), not "no station by that name
 });
 
 test('while Photon is down, a station is still found by name on OpenStreetMap through Overpass', async () => {
-  assert.equal((await uw(['new', 'fallback', '--title', 'Taiwan', '--center', '121.0,23.7', '--zoom', '7'])).code, 0);
+  assert.equal((await uw(['new', 'fallback', '--asked', '', '--title', 'Taiwan', '--center', '121.0,23.7', '--zoom', '7'])).code, 0);
   const photon = `http://127.0.0.1:${await closedPort()}`;
   const mock = await mockOverpass();
   try {
@@ -156,7 +159,7 @@ test('while Photon is down, a city and its main station come from Wikipedia\'s a
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   try {
-    assert.equal((await uw(['new', 'wiki', '--title', 'Taiwan', '--zoom', '5'])).code, 0, 'no centre: the site starts on the default view');
+    assert.equal((await uw(['new', 'wiki', '--asked', '', '--title', 'Taiwan', '--zoom', '5'])).code, 0, 'no centre: the site starts on the default view');
     const r = await uw(['station', 'wiki', '--city', 'Taichung', '--country', 'Taiwan', '--nights', '2'], {
       UW_PHOTON: `http://127.0.0.1:${await closedPort()}`, UW_OVERPASS: `http://127.0.0.1:${await closedPort()}/api/interpreter`,
       UW_WIKIPEDIA: `http://127.0.0.1:${server.address().port}` });
@@ -167,7 +170,7 @@ test('while Photon is down, a city and its main station come from Wikipedia\'s a
 });
 
 test('a researched alternative that was not found leaves the "Not found yet" list', async () => {
-  assert.equal((await uw(['new', 'missing', '--title', 'Trip', '--center', '121.5,25.0', '--zoom', '7'])).code, 0);
+  assert.equal((await uw(['new', 'missing', '--asked', '', '--title', 'Trip', '--center', '121.5,25.0', '--zoom', '7'])).code, 0);
   const site = openSite(path.join(tmp, 'missing'));
   noteMissing(site, { layer: 'stays', id: 'kaohsiung-kindness-hotel', name: 'Kindness Hotel', query: 'Kindness Hotel, Kaohsiung' });
   noteMissing(site, { layer: 'sights', id: 'anping-fort', name: 'Anping Fort' });

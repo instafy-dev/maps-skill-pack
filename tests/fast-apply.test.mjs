@@ -148,7 +148,7 @@ function writeHandoff(dir) {
 }
 const ROUTE = ['--route', 'Tokyo:3,Kyoto:3,Osaka:2', '--start', '2027-04-01', '--no-source-check'];
 async function applyRun(site, extra) {
-  await uw(['new', site, '--title', 'Japan by train', '--center', '137.0,35.2', '--zoom', '6'], extra);
+  await uw(['new', site, '--asked', '', '--title', 'Japan by train', '--center', '137.0,35.2', '--zoom', '6'], extra);
   return uw(['handoff', path.join(tmp, 'handoff', 'japan'), '--site', site, '--apply', ...ROUTE, '--json'], extra);
 }
 const summary = (site) => ({
@@ -200,7 +200,7 @@ test('handoff --apply: one place researched under two names is one pin with one 
   ] }));
   fs.writeFileSync(path.join(dir, 'kyoto.json'), JSON.stringify({ ...base, item: 'Kyoto', places: [] }));
   const extra = { UW_CACHE: path.join(tmp, 'cache-twice') };
-  await uw(['new', 'twice', '--title', 'Japan by train', '--center', '137.0,35.2', '--zoom', '6'], extra);
+  await uw(['new', 'twice', '--asked', '', '--title', 'Japan by train', '--center', '137.0,35.2', '--zoom', '6'], extra);
   const r = await uw(['handoff', dir, '--site', 'twice', '--apply', '--route', 'Tokyo:2,Kyoto:2', '--start', '2027-04-01', '--no-source-check', '--json'], extra);
   assert.ok([0, 3].includes(r.code), r.out.slice(-3000) + r.err);
   const sights = readFC('twice', 'sights').features.map((f) => f.properties);
@@ -221,8 +221,8 @@ test('the lodging around every stop is one batched Overpass request, and the sta
 
 test('an identical lookup from another site is answered from the cache every site shares', async () => {
   const cache = path.join(tmp, 'cache-shared');
-  await uw(['new', 'a1', '--title', 'A', '--center', '139.76,35.68', '--zoom', '12'], { UW_CACHE: cache });
-  await uw(['new', 'a2', '--title', 'B', '--center', '139.76,35.68', '--zoom', '12'], { UW_CACHE: cache });
+  await uw(['new', 'a1', '--asked', '', '--title', 'A', '--center', '139.76,35.68', '--zoom', '12'], { UW_CACHE: cache });
+  await uw(['new', 'a2', '--asked', '', '--title', 'B', '--center', '139.76,35.68', '--zoom', '12'], { UW_CACHE: cache });
   const before = mock.hits.photon.length;
   const first = await uw(['add-point', 'a1', '--layer', 'sights', '--query', 'Senso-ji, Tokyo', '--near', CITIES.Tokyo.station.join(','), '--json'], { UW_CACHE: cache });
   assert.equal(first.code, 0, first.out + first.err);
@@ -239,7 +239,7 @@ test('an identical lookup from another site is answered from the cache every sit
 });
 
 test('a uw command waits for another one writing the same site instead of overwriting its changes', async () => {
-  await uw(['new', 'lk', '--title', 'Lock', '--center', '139.76,35.68', '--zoom', '12']);
+  await uw(['new', 'lk', '--asked', '', '--title', 'Lock', '--center', '139.76,35.68', '--zoom', '12']);
   const lock = path.join(tmp, 'lk', '.uwcache', 'write.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   fs.writeFileSync(lock, String(process.pid)); // held by this (live) process
@@ -254,7 +254,7 @@ test('a uw command waits for another one writing the same site instead of overwr
 });
 
 test('no network command outlives the host turn, whatever --timeout it was given', async () => {
-  await uw(['new', 'hd', '--title', 'Host', '--center', '139.76,35.68', '--zoom', '12']);
+  await uw(['new', 'hd', '--asked', '', '--title', 'Host', '--center', '139.76,35.68', '--zoom', '12']);
   const now = Date.now();
   const r = await uw(['places', 'hd', '--layer', 'cafes', '--kinds', 'cafe', '--near', '139.76,35.68', '--radius', '500', '--timeout', '300'], {
     UW_OVERPASS: mock.url + '/hang/api/interpreter', UW_PHOTON: mock.url + '/hang', UW_TURN_BUDGET: undefined,

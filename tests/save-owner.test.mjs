@@ -41,7 +41,7 @@ const git = (space, args) => {
 };
 
 async function hostedClick(space, siteName) {
-  assert.equal(spawnSync(process.execPath, [UW, 'new', siteName, '--title', 'Probe', '--center', '121.52,25.05', '--zoom', '13', '--json'], { cwd: space, env: baseEnv(), encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync(process.execPath, [UW, 'new', siteName, '--asked', '', '--title', 'Probe', '--center', '121.52,25.05', '--zoom', '13', '--json'], { cwd: space, env: baseEnv(), encoding: 'utf8' }).status, 0);
   const site = path.join(space, siteName);
   fs.mkdirSync(path.join(site, 'handlers'), { recursive: true });
   fs.writeFileSync(path.join(site, 'handlers', 'noop.mjs'), `import fs from 'node:fs';\nfs.readFileSync(0, 'utf8');\nprocess.stdout.write(JSON.stringify({ type: 'done', summary: 'ok' }) + '\\n');\n`);

@@ -36,7 +36,7 @@ const LIST_END = () => {
 
 test('phone sheet in a host frame: raised, it shows the first place whole and its list ends above the bottom edge; search focus leaves it where it is', { skip: pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)', timeout: 120000 }, async () => {
   const dir = path.join(tmp, 'site');
-  const r = spawnSync(process.execPath, [UW, 'new', dir, '--title', 'Where to stay and what to see each day in Lisbon', '--ask', 'Three days, first visit', '--center', '-9.15,38.71', '--zoom', '12'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [UW, 'new', dir, '--asked', '', '--title', 'Where to stay and what to see each day in Lisbon', '--ask', 'Three days, first visit', '--center', '-9.15,38.71', '--zoom', '12'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const sights = [['jeronimos', 'Mosteiro dos Jerónimos', [-9.2068, 38.6979], 'museum'], ['torre', 'Torre de Belém', [-9.2160, 38.6916], 'attraction'],
     ['castelo', 'Castelo de São Jorge', [-9.1335, 38.7139], 'attraction'], ['comercio', 'Praça do Comércio', [-9.1365, 38.7077], 'square'],
@@ -158,7 +158,7 @@ test('phone sheet in a host frame: raised, it shows the first place whole and it
 /** a map with ten sights in Studio's place on a 375×812 phone (dark), resting at peek: the page and its frame */
 async function mapInHost(name) {
   const dir = path.join(tmp, name);
-  const r = spawnSync(process.execPath, [UW, 'new', dir, '--title', 'Three days in Seville', '--center', '-5.99,37.38', '--zoom', '13'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [UW, 'new', dir, '--asked', '', '--title', 'Three days in Seville', '--center', '-5.99,37.38', '--zoom', '13'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const names = ['Cathedral', 'Alcázar', 'Archive of the Indies', 'Plaza de España', 'Torre del Oro', 'María Luisa Park', 'Triana', 'Metropol Parasol', 'Casa de Pilatos', 'Museum of Fine Arts'];
   fs.writeFileSync(path.join(dir, 'data', 'sights.geojson'), JSON.stringify({ type: 'FeatureCollection', uw: { cmd: 'add-point' },

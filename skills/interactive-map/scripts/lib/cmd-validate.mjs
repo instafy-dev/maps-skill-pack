@@ -1,5 +1,5 @@
 // `validate`: check a site thoroughly; every message names file + JSON path + a fix.
-import { emptyPlanDays, isPlanSkeletonText, dayPlaceWarnings, dayPlaceLine, isDraft, planDraftAgain, draftAgainLine, seeLayersOf, NOT_CHECKED, counts } from './cmd-plan.mjs';
+import { emptyPlanDays, isPlanSkeletonText, dayPlaceWarnings, dayPlaceLine, isDraft, planDraftAgain, draftAgainLine, seeLayersOf, NOT_CHECKED, counts, daysAsTheyStand, describedDays } from './cmd-plan.mjs';
 import { pathToFileURL } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -52,6 +52,9 @@ export const help = `validate <dir> [--signal] [--strict] [--expect "<stop>:<nig
   Prints the sources the map cites, for the reply's Sources line ("Sources for the reply"; JSON
   sources_for_the_reply): who publishes each place's, leg's and day's page or data, and what the map shows with them
   (a register's data or records, air quality, street photos), most cited first; no other: the reply names only these.
+  A trip's plan, pass or fail: its days as they stand now ("Days for the reply"; JSON days_for_the_reply), each place
+  with its source or "(not checked)", for the reply to copy; the places the person described together (uw plan --day)
+  on different days are a warning.
   Ends with "✓ <site> is valid" or, while errors stand, "not done: <its errors>": the reply's first line follows it,
   never saying the map is set (JSON "status": "valid" or "not done").
   Exit 1 on errors, 0 when only warnings remain (--strict: warnings also fail).`;
@@ -149,7 +152,9 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   let sources = null;
   // the draft's days, planned again with the places pinned since (below)
   let replanned = null;
-  const finish = () => report(out, args, dir, errors, warnings, sources, replanned);
+  // the plan's days as they stand, each place with its source or "(not checked)": what the reply copies (below)
+  let daysNow = null;
+  const finish = () => report(out, args, dir, errors, warnings, sources, replanned, daysNow);
 
   if (!exists(dir) || !fs.statSync(dir).isDirectory()) { E(args._[0], '', 'site directory does not exist', `create it: uw new ${args._[0]}`); return finish(); }
   const CFG = 'map.config.json';
@@ -563,6 +568,16 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
         W(CFG, `$.plan.days[${w.day}].items[${w.item}]`, `day places: ${dayPlaceLine(w, days)}`,
           `or rebuild the days: uw plan ${args._[0]} … --sights sights,food (groups each stop's places by area, each day a loop from the base)`);
       }
+      // the places the person described together (uw plan --day: the plan's "together") sit on one day: a day they
+      // described was split over the first day and the last
+      for (const t of describedDays(cfg.plan)) {
+        if (t.on.length <= 1 && !t.off.length) continue;
+        const nameOf = (r) => { const [l, id] = [r.slice(0, r.indexOf(':')), r.slice(r.indexOf(':') + 1)]; const p = find({ layer: l, id })?.properties; return String(p?.name_en || p?.name || id); };
+        const where = [...t.at].map(([r, day]) => `${nameOf(r)} (${day.split(' · ')[0]})`);
+        W(CFG, '$.plan.together', `the places the person described together${t.title ? ` ("${t.title}")` : ''} ${t.on.length > 1 ? `sit on different days: ${where.join(', ')}` : 'are on no day'}`
+          + `${t.off.length ? `${t.on.length > 1 ? '; ' : ': '}on no day: ${t.off.map(nameOf).join(', ')}` : ''}`,
+          `keep them on one day: uw plan ${args._[0]} … again (it keeps the day the person described: --day), or move each item to that day and reword both days' texts`);
+      }
     }
     if (Array.isArray(days)) {
       const gaps = emptyPlanDays(cfg.plan);
@@ -836,7 +851,9 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   // --- the places the person named (uw new --asked): each is on the map or listed as not found yet. A trip's map lost
   // the castle its message named: its pin was joined to a refused page with && and never ran, and nothing said so
   if (cfg.asked !== undefined && !Array.isArray(cfg.asked)) E(CFG, '$.asked', 'asked must be an array of { "name", "at" } (uw new --asked writes it)', 'uw new … --asked "<place>, …"');
-  const leftOut = askedLeftOut(cfg, featuresByLayer, askedArea(cfg, nightStops.flatMap((s) => [s.pr.name, s.pr.name_en, s.pr.station_of, s.pr.station_of_local, s.pr.station_of_en])));
+  // (a place of the list that is one of the map's stops is that stop, on the map: a trip's own city is never a sight)
+  const stopNames = askedArea(cfg, nightStops.flatMap((s) => [s.pr.name, s.pr.name_en, s.pr.osm_name_en, s.pr.station_of, s.pr.station_of_local, s.pr.station_of_en]));
+  const leftOut = askedLeftOut(cfg, featuresByLayer, stopNames, stopNames);
   if (leftOut.length) {
     const city = expectOf(cfg).length === 1 ? expectOf(cfg)[0].name : '<city>';
     const q = (n) => `uw add-point ${args._[0]} --layer sights --query "${n.replace(/(["\\$`])/g, '\\$1')}, ${city}" --strict-name --near <lng,lat> --props-file - with {"asked":true${nightStops.length ? ',"stop":"<stop id>"' : ''}}`;
@@ -940,6 +957,9 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   const ifOk = !exists(path.join(dir, '.gitignore')) || !/\.uwcache/.test(fs.readFileSync(path.join(dir, '.gitignore'), 'utf8'));
   if (exists(path.join(dir, '.uwcache')) && ifOk) W('.gitignore', '', '.uwcache/ is not ignored', 'add ".uwcache/" to .gitignore');
   sources = sourcesCited(cfg, featuresByLayer, shownWith(dir, cfg, featuresByLayer));
+  // pass or fail, the days the map's Plan tab has now, for the reply to copy: a reply once named a place "not checked"
+  // that the plan linked to its page, and left out a place the plan had on its first day
+  daysNow = cfg.plan && Array.isArray(cfg.plan.days) && cfg.plan.days.length ? daysAsTheyStand(cfg.plan) : null;
   return finish();
 
   // ---------------------------------------------------------------------------
@@ -1103,11 +1123,12 @@ function notDone(list) {
   return `${list.slice(0, 4).map(clip).join('; ')}${list.length > 4 ? `; and ${list.length - 4} more` : ''}`;
 }
 
-function report(out, args, dir, errors, warnings, sources = null, replanned = null) {
+function report(out, args, dir, errors, warnings, sources = null, replanned = null, days = null) {
   const fail = errors.length > 0 || (args.strict && warnings.length > 0);
   const named = sources?.length ? sources.join(', ') : null;
   if (out.json) {
-    process.stdout.write(JSON.stringify({ ok: !fail, status: fail ? 'not done' : 'valid', errors, warnings, ...(replanned ? { planned_again: replanned } : {}), ...(named ? { sources_for_the_reply: named } : {}) }, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({ ok: !fail, status: fail ? 'not done' : 'valid', errors, warnings, ...(replanned ? { planned_again: replanned } : {}), ...(named ? { sources_for_the_reply: named } : {}),
+      ...(days ? { days_for_the_reply: days } : {}) }, null, 2) + '\n');
   } else {
     const line = (m) => `${m.level === 'error' ? 'ERROR' : 'warn '} ${m.file}${m.path ? ' ' + m.path : ''}: ${m.message}${m.fix ? `\n      fix: ${m.fix}` : ''}`;
     // the draft's days, planned again with the places pinned since: what the map's Plan tab has now
@@ -1116,6 +1137,8 @@ function report(out, args, dir, errors, warnings, sources = null, replanned = nu
     for (const m of warnings) console.log(line(m));
     // the reply's Sources line names these, and no other (a reply once named a tourism site no place cited)
     if (named) console.log(`Sources for the reply, as the map cites them (no other): ${named}.`);
+    // the plan's days as they stand, pass or fail: the reply's days are these, never an earlier command's
+    if (days) console.log(`Days for the reply, as the plan stands now (copy these: no other place, each checked one with its source, the others "not checked"): ${days}.`);
     // a reply sent while it fails says what is not done, in its own plain words (a reply once named a day the map did
     // not have, seconds after this line)
     console.log(fail ? `✗ ${errors.length} error(s), ${warnings.length} warning(s). Fix the errors and run validate again. A reply sent while they stand says plainly what they leave undone, never that the map is done.`

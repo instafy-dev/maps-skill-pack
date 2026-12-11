@@ -33,7 +33,7 @@ const hotels = (site) => Object.fromEntries(read(site, 'data/hotels.geojson').fe
 const NEAR = VIA.join(',');
 const HOTELS = [['Via Hotel Loft, Taipei', 'via-loft'], ['Everstar Hotel, Taipei', 'everstar'], ['Lore Hotel, Taipei', 'lore']];
 async function site(name, which = HOTELS) {
-  assert.equal((await uw(['new', name, '--title', 'Taipei: which hotel?', '--center', NEAR, '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', name, '--asked', '', '--title', 'Taipei: which hotel?', '--center', NEAR, '--zoom', '14'])).code, 0);
   for (const [q, id] of which) { const r = await uw(['add-point', name, '--layer', 'hotels', '--query', q, '--near', NEAR, '--id', id]); assert.equal(r.code, 0, r.err); }
 }
 const QUESTION = (s) => ['question', s, '--kind', 'choose-one', '--options', 'hotels', '--criteria', 'walk_min_mrt:2,cafes:1', '--lenses', 'move', '--force', '--json'];

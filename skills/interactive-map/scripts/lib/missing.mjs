@@ -5,13 +5,13 @@
 // Główny / Main Square", is named only with words that name no place on their own), and the turn then pinned that very
 // square by its local name, under another id. A place has one entry: a trip's map listed one bridge twice, looked up
 // as "St Michael's Bridge, Ghent" and again as "St Michael's Bridge Ghent" under another id. Pure: no network, no files.
-import { haversine } from './util.mjs';
+import { haversine, foldName } from './util.mjs';
 import { queryLabel } from './registry-geo.mjs';
 import { SAME_PLACE_M } from './site.mjs';
 
 /** A name or a query as the list compares them: case, spaces and commas aside. */
 export const missKey = (s) => String(s || '').toLowerCase().replace(/[\s,，、]+/g, ' ').trim();
-const fold = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const fold = (s) => foldName(s).replace(/\s+/g, ' ').trim();
 const wordsOf = (s) => fold(s).match(/[\p{L}\p{N}]+/gu) || [];
 
 /** The words of the names the map's area goes by, for placeIn: each of `names` (the trip's stops, the stops the map

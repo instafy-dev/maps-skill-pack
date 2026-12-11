@@ -202,7 +202,7 @@ const uw = (args, { input = null } = {}) => new Promise((resolve) => {
 });
 const cfgOf = (site) => JSON.parse(fs.readFileSync(path.join(tmp, site, 'map.config.json'), 'utf8'));
 const layerOf = (site, id) => { try { return JSON.parse(fs.readFileSync(path.join(tmp, site, 'data', `${id}.geojson`), 'utf8')).features; } catch { return []; } };
-const newSite = async (site, more = []) => assert.equal((await uw(['new', site, '--title', '3 days in Seville', '--center', CITY.join(','), '--zoom', '13', ...more])).code, 0);
+const newSite = async (site, more = []) => assert.equal((await uw(['new', site, '--asked', '', '--title', '3 days in Seville', '--center', CITY.join(','), '--zoom', '13', ...more])).code, 0);
 const sight = (site, id, q, more = [], near = CITY) => uw(['add-point', site, '--layer', 'sights', '--query', q, '--near', near.join(','), '--id', id, ...more, '--json']);
 
 // ---------------------------------------------------------------------------

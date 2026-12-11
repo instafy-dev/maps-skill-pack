@@ -65,7 +65,7 @@ function argvOf(cmd) {
 const walk = (d) => (fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }).map(String) : []);
 
 test('in a space, a site keeps no .uwcache/ of its own: the state, the jobs and the lock live in the space\'s folder', async () => {
-  assert.equal((await uw(['new', 'lx', '--title', 'Lisbon', '--center', '-9.14,38.71', '--zoom', '13'])).code, 0);
+  assert.equal((await uw(['new', 'lx', '--asked', '', '--title', 'Lisbon', '--center', '-9.14,38.71', '--zoom', '13'])).code, 0);
   // a write under the site lock and a network command's turn clock (a user-given point: no lookup)
   const a = await uw(['add-point', 'lx', '--layer', 'sights', '--at', '-9.1335,38.7139', '--name', 'Castelo de São Jorge', '--id', 'castelo']);
   assert.equal(a.code, 0, a.err);

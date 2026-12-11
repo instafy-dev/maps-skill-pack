@@ -47,7 +47,7 @@ test('nameCloseness: the same name, every word of it, or only a name that contai
 
 test('add-point: the landmark the search listed first, not a hotel or café named after it', async () => {
   const MONTMARTRE = '2.3430,48.8867';
-  assert.equal((await uw('new', 'paris', '--title', 'Paris', '--center', MONTMARTRE, '--zoom', '15')).code, 0);
+  assert.equal((await uw('new', 'paris', '--asked', '', '--title', 'Paris', '--center', MONTMARTRE, '--zoom', '15')).code, 0);
   const r = await uw('add-point', 'paris', '--layer', 'sights', '--query', 'Sacré-Cœur', '--near', MONTMARTRE, '--id', 'sacre-coeur', '--json');
   assert.equal(r.code, 0, r.err);
   assert.equal(r.json.chosen.name, 'Basilique du Sacré-Cœur');
@@ -55,7 +55,7 @@ test('add-point: the landmark the search listed first, not a hotel or café name
 });
 
 test('add-point: the monument, not the viewpoint named after it that the search listed first; the zoo, not its metro station', async () => {
-  assert.equal((await uw('new', 'lx', '--title', 'Lisbon', '--center', BELEM, '--zoom', '14')).code, 0);
+  assert.equal((await uw('new', 'lx', '--asked', '', '--title', 'Lisbon', '--center', BELEM, '--zoom', '14')).code, 0);
   const r = await uw('add-point', 'lx', '--layer', 'sights', '--query', 'Padrão dos Descobrimentos', '--near', BELEM, '--strict-name', '--id', 'padrao', '--json');
   assert.equal(r.code, 0, r.err);
   assert.equal(r.json.chosen.name, 'Padrão dos Descobrimentos');
@@ -78,7 +78,7 @@ test('add-point: the monument, not the viewpoint named after it that the search 
 // station. A station is named after the place it serves: the place of that name next to it is the pick.
 test('add-point: a square named like its station is the square, under the name asked for; a station asked for stays one', async () => {
   const BAIXA = '-9.137024,38.710124';
-  assert.equal((await uw('new', 'rossio', '--title', 'Lisbon', '--center', BAIXA, '--zoom', '14')).code, 0);
+  assert.equal((await uw('new', 'rossio', '--asked', '', '--title', 'Lisbon', '--center', BAIXA, '--zoom', '14')).code, 0);
   const r = await uw('add-point', 'rossio', '--layer', 'sights', '--query', 'Rossio, Lisbon', '--country', 'Portugal', '--strict-name', '--near', BAIXA, '--json');
   assert.equal(r.code, 0, r.err);
   assert.equal(r.json.chosen.type, 'place=square');
@@ -101,7 +101,7 @@ test('add-point: a square named like its station is the square, under the name a
 // (Rossio, the square's alt_name). A place that cannot be checked leaves the station, and says so.
 test('add-point: a place next to a station is taken only under a name it has; the station stays otherwise', async () => {
   const KX = '-0.1276,51.5322', GDN = '2.3550,48.8804';
-  assert.equal((await uw('new', 'stations', '--title', 'Stations', '--center', KX, '--zoom', '13')).code, 0);
+  assert.equal((await uw('new', 'stations', '--asked', '', '--title', 'Stations', '--center', KX, '--zoom', '13')).code, 0);
   const lock = await uw('add-point', 'stations', '--layer', 'sights', '--query', 'St Pancras International, London', '--near', KX, '--json');
   assert.equal(lock.code, 0, lock.err);
   assert.equal(lock.json.chosen.type, 'railway=station', `a lock named after the station is not it: ${lock.json.chosen.name}`);
@@ -113,7 +113,7 @@ test('add-point: a place next to a station is taken only under a name it has; th
   assert.ok(!feats.some((f) => /Satragne|Lock/.test(`${f.properties.name} ${f.properties.name_en}`)), 'no other place under the station\'s name');
   // the square whose other name is the one asked for is still the square; unchecked (Overpass busy), the station stays
   const BAIXA = '-9.137024,38.710124';
-  assert.equal((await uw('new', 'rossio2', '--title', 'Lisbon', '--center', BAIXA, '--zoom', '14')).code, 0);
+  assert.equal((await uw('new', 'rossio2', '--asked', '', '--title', 'Lisbon', '--center', BAIXA, '--zoom', '14')).code, 0);
   const sq = await uw('add-point', 'rossio2', '--layer', 'sights', '--query', 'Rossio, Lisbon', '--near', BAIXA, '--json');
   assert.equal(sq.json.chosen.type, 'place=square');
   const busy = await uwEnv({ UW_OVERPASS: mock.url + '/busy/api/interpreter' }, 'add-point', 'rossio2', '--layer', 'sights', '--query', 'Rossio, Lisbon', '--near', BAIXA, '--id', 'rossio-busy', '--timeout', '20', '--json');

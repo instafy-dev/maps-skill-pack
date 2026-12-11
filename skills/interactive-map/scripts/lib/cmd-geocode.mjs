@@ -1,7 +1,7 @@
 // `geocode` and `add-point`: the "geocode" lookup chain (lookup-providers.json: OpenStreetMap search, then
 // Wikipedia's article coordinates, then an OpenStreetMap name search, each asked only while the ones before could not
 // answer); add-point appends/replaces a point in a layer file.
-import { parseArgs, makeOut, parseLngLat, haversine, round6, slugify, readJSON, writeJSON, writeGeoJSON, exists, bboxAround, propsArg, UsageError, UserError } from './util.mjs';
+import { parseArgs, makeOut, parseLngLat, haversine, round6, slugify, foldName as foldLetters, readJSON, writeJSON, writeGeoJSON, exists, bboxAround, propsArg, UsageError, UserError } from './util.mjs';
 import { fetchJSON, overpass, isSkip, withCap, ask, lookupState, cacheFor, partialLine } from './net.mjs';
 import { openSite, checkLayerId, layerPath, layerRelPath, configLayer, titleCase, viewCenter, viewBounds, withSiteLock, pinOf, samePlace, TRANSIT_KIND, loadLayer } from './site.mjs';
 import { emojiFor } from './kinds.mjs';
@@ -15,7 +15,9 @@ import { missKey, clearMissing, missedPlace, missingPinned, pinOfFeature, pinNam
 import { expectOf } from './expect.mjs';
 import { cityStopTwin, isCityStop } from './stops.mjs';
 import { GENERIC, CJK_GENERIC, holdsName, streetNamed } from './names.mjs';
-import { askedOf, askedEntry, askedArea, pinNames, namedThisTurn, askedNameFix } from './asked.mjs';
+import { askedOf, askedEntry, askedArea, pinNames, namedThisTurn, askedNameFix, dropStopNames } from './asked.mjs';
+import { districtAt } from './district.mjs';
+import { REPLY_WITHIN_S } from './turn-advice.mjs';
 
 export const helps = {
   geocode: `geocode "<query>" [--near lng,lat] [--country <name|code>] [--limit 5] [--lang en|de|fr|default] [--source auto|osm|registry] [--json]
@@ -173,7 +175,7 @@ function stripType(q, t) { return q.replace(new RegExp(t.word.source, 'gi'), ' '
  *  district, county, state, country, in any language): a query word that only names the area ("Kindness Hotel
  *  Taitung" vs "Sheraton Taitung") is not evidence, whatever the country. Null when nothing distinctive is left. */
 export function nameMatches(query, names, area = []) {
-  const norm = (x) => String(x || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const norm = (x) => foldLetters(x || '');
   const q = norm(query);
   const hay = names.filter(Boolean).map(norm).join(' | ');
   const areaText = area.filter(Boolean).map(norm).join(' | ');
@@ -204,7 +206,7 @@ export function nameMatchFor(query, names, area = []) {
  *  does not have is a word more: a hotel or café named after a place is not that place. Only the part of the query
  *  before a comma is the name ("Padrão dos Descobrimentos, Lisboa"). Pure; exported for the tests. */
 export function nameCloseness(query, names, area = []) {
-  const norm = (x) => String(x || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const norm = (x) => foldLetters(x || '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const label = norm(String(query || '').split(/[,，]/)[0]);
   if (!label) return 0;
   const areaTokens = new Set(area.filter(Boolean).flatMap((a) => norm(a).split(' ')));
@@ -1151,7 +1153,16 @@ async function addPointRun(argv, ctx) {
     if (addrHit && !args.kind && !extra?.kind) warnings.push(`matched an address: pass --kind (e.g. --kind hotel) so the card says what ${name} is`);
     if (chosen.address) props.address = chosen.address;
     if (chosen.address_en) props.address_en = chosen.address_en;
-    if ((chosen.district_en || chosen.district) && !extra.area) props.area = chosen.district_en || chosen.district;
+    // its area is the district its point lies in, never only its address's (a cathedral inside a castle read as the
+    // district its street runs into): one lookup of the areas around its point, kept short; none found, or no answer
+    // in time, leaves the area out. A place that is itself an area keeps its address's
+    if ((chosen.district_en || chosen.district) && !extra.area) {
+      const areaKind = /^(place=(city|town|village|hamlet|suburb|quarter|neighbourhood|borough|city_district|city_block|municipality|county|state|province|region|island)|boundary=)/.test(chosen.type || '');
+      const late = ctx.turn?.turnLeftS != null && ctx.turn.turnLeftS < REPLY_WITHIN_S;
+      const lies = areaKind ? { name: chosen.district_en || chosen.district } : late || handoffStep() ? undefined : await districtAt(chosen);
+      if (lies?.name) props.area = lies.name;
+      else if (lies === undefined && !areaKind) out.log(`(its district was not looked up in time: the pin has no area line)`);
+    }
     if (args.note) props.note = args.note;
     if (chosen.osm_id) props.osm_id = chosen.osm_id;
     props.source = args.at ? 'user-provided coordinates' : args.osm ? 'OpenStreetMap' : chosen.source || 'OpenStreetMap';
@@ -1161,7 +1172,7 @@ async function addPointRun(argv, ctx) {
   // the name it was looked up by, when the place's own names differ ("Museo de Bellas Artes de Sevilla"): a page that
   // names it so names this place (uw set and uw validate judge its source_url with it too, with no request)
   const asked = args.query ? String(args.query).split(/[,，]/)[0].trim() : '';
-  const foldName = (t) => String(t || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const foldName = (t) => foldLetters(t || '').trim();
   if (asked && ![props.name, props.name_en, props.osm_name_en].some((n) => foldName(n) === foldName(asked))) props.looked_up_as = asked;
   Object.assign(props, extra);
   props.id = id; // --props cannot change the id silently
@@ -1190,7 +1201,7 @@ async function addPointRun(argv, ctx) {
   const { ATTRIBUTION } = regUsed ? await import('../adapters/tw-hotels.mjs') : {};
   // read, change and write the layer and map.config.json under the site's write lock: another command (another stop
   // of handoff --apply) may write them at the same time
-  const { rel, replaced, cfgChanges, def, cfg, pinned, unlisted, named, dayItems, notOwn, lateOwn, sourceMiss, stopTwin } = withSiteLock(site, () => {
+  const { rel, replaced, cfgChanges, def, cfg, pinned, unlisted, named, dayItems, notOwn, lateOwn, sourceMiss, stopTwin, askedDropped } = withSiteLock(site, () => {
     const p = layerPath(site, layer);
     let fc = { type: 'FeatureCollection', features: [] };
     if (exists(p)) {
@@ -1309,6 +1320,10 @@ async function addPointRun(argv, ctx) {
       cfg.asked = [...askedOf(cfg), { name: String(feature.properties.name_en || feature.properties.name), at: new Date().toISOString() }];
       cfgChanges.push(`kept "${feature.properties.name_en || feature.properties.name}" among the places the person named`);
     }
+    // a stop pinned (the city, its station, a place with nights) is that place: a name of the places the person named
+    // that is one of its names leaves that list, and is said (a trip's own city is never a place to see)
+    const stopPin = Number.isInteger(feature.properties.nights) || (/^(stops?|stations?)$/i.test(layer) && (isCityStop(feature.properties) || typeof feature.properties.station_of === 'string'));
+    const askedDropped = stopPin ? dropStopNames(cfg, [...pinNames(feature.properties), feature.properties.station_of]) : null;
     const missBefore = (cfg.missing || []).length;
     // its entry goes: under its id, a name or the query it was looked up by, or as the place another lookup found
     // under another name (missing.mjs: "Main Square" pinned by its local name took "Main Market Square" off)
@@ -1320,7 +1335,7 @@ async function addPointRun(argv, ctx) {
       if (!list.includes(ATTRIBUTION)) { cfg.attribution = [...list, ATTRIBUTION]; cfgChanges.push('added the Taiwan open-data credit'); }
     }
     writeJSON(site.cfgPath, cfg, { pretty: true });
-    return { rel, replaced, cfgChanges, def, cfg, dayItems, lateOwn: notOwn, sourceMiss };
+    return { rel, replaced, cfgChanges, def, cfg, dayItems, lateOwn: notOwn, sourceMiss, askedDropped };
   });
   if (stopTwin) {
     const ref = `${layer}:${stopTwin.properties.id}`;
@@ -1378,7 +1393,8 @@ async function addPointRun(argv, ctx) {
   const altList = regUsed ? cands : cands.filter((c) => c !== chosen);
   out.result({ ok: true, ...(partialNote ? { status: 'partial', partial: partialNote } : { status: 'ok' }), layer, file: rel, id, replaced, source: regUsed ? 'registry' : args.at ? 'user' : args.osm ? 'osm' : chosen.provider || 'search',
     chosen: { ...chosen, name, id }, alternatives: altList, registry_alternatives: reg ? reg.candidates.filter((c) => c !== chosen) : [],
-    warnings, config: cfgChanges, view, ...(dayItems ? { day_items: dayItems } : {}), ...(sourceMiss ? { source_not_named: sourceMiss } : {}), ...(replanned ? { planned_again: replanned } : {}) }, [
+    warnings, config: cfgChanges, view, ...(dayItems ? { day_items: dayItems } : {}), ...(sourceMiss ? { source_not_named: sourceMiss } : {}), ...(replanned ? { planned_again: replanned } : {}),
+    ...(askedDropped ? { asked_dropped: askedDropped } : {}) }, [
     `${replaced ? 'Replaced' : 'Added'} ${layer}:${id} — ${props.emoji} ${name}${props.name_en && props.name_en !== name ? ` (${props.name_en})` : ''}` +
       (regUsed ? ` [registry: ${chosen.name}${chosen.name_local ? ' / ' + chosen.name_local : ''} · licence ${chosen.registry.licence_id || '—'} · match ${chosen.confidence} on ${chosen.by.join('+')}]`
         : ` [${chosen.type || 'user point'}]`) +
@@ -1388,6 +1404,7 @@ async function addPointRun(argv, ctx) {
       : !regUsed && cands.length > 1 ? 'Alternatives (use --pick N to choose another):\n' + cands.map((c, k) => (c === chosen ? '  * ' : '    ') + fmtCand(c, k)).join('\n') : null,
     reg && reg.candidates.filter((c) => c !== chosen).length ? 'Register alternatives (--source registry --pick N):\n' + reg.candidates.map((c, k) => (c === chosen ? '  * ' : '    ') + fmtRegistryCand(c, k)).join('\n') : null,
     cfgChanges.length ? `map.config.json: ${cfgChanges.join('; ')}.` : null,
+    askedDropped,
     dayItems && !replanned ? `Its ${dayItems === 1 ? 'item' : `${dayItems} items`} in the plan's days link${dayItems === 1 ? 's' : ''} ${feature.properties.source_url ? 'its page now' : 'no page now'}; the days are as they were.` : null,
     replanned ? draftAgainLine(replanned, 'with it') : null,
   ]);
@@ -1434,7 +1451,7 @@ function sitePins(site, cfg, own = null) {
  *  a place looked up with its city after its name ("St Michael's Bridge Ghent") is the place of that name, and on a
  *  trip of two stops or more one city's place is never another's of that name (missing.mjs placeIn). */
 const siteArea = (site, cfg) => sitePins(site, cfg).area;
-const foldText = (t) => String(t ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const foldText = (t) => foldLetters(t).replace(/\s+/g, ' ').trim();
 /** The name a place was looked up by before, when this pin (`feature`, looked up by `query`) takes off the "not found
  *  yet" entry of that lookup (missing.mjs pinNamesMissing: under its id, a name or the query, or the place that lookup
  *  found) and none of its own names is it: first a name the person gave a place they named (map.config.json "asked"),
@@ -1560,7 +1577,7 @@ function nameWithinQuery(query, names, area = []) {
   const asked = new Set(bizWords(query));
   return names.filter(Boolean).some((n) => { const own = bizWords(n).filter((w) => !around.has(w)); return own.length > 0 && own.every((w) => asked.has(w)); });
 }
-const bizWords = (x) => String(x || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+const bizWords = (x) => foldLetters(x || '').match(/[\p{L}\p{N}]+/gu) || [];
 // words that say what kind of business a name is, beyond the place's own name ("\u2026 Gift Shop", "\u2026 Souvenirs")
 const GIFT_WORDS = /(?<![\p{L}\p{N}])(gifts?|souvenirs?|merch(andise)?)(?![\p{L}\p{N}])/iu;
 /** Is one of a shop's own names the query's name and then its branch: the query's own words (before a comma, the

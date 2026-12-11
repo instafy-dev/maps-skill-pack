@@ -155,7 +155,7 @@ after(async () => { for (const c of closers.reverse()) { try { await c(); } catc
 
 function makeSite(name, theme) {
   const dir = path.join(tmp, name);
-  const r = spawnSync(process.execPath, [path.join(SKILL, 'scripts', 'uw.mjs'), 'new', dir, '--title', 'Theme', '--center', '121.52,25.05', '--zoom', '13'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [path.join(SKILL, 'scripts', 'uw.mjs'), 'new', dir, '--asked', '', '--title', 'Theme', '--center', '121.52,25.05', '--zoom', '13'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   if (theme) {
     const p = path.join(dir, 'map.config.json');

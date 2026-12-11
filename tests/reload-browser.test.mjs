@@ -36,7 +36,7 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer(); 
 const waitFor = async (fn, ms = 15000) => { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) return null; await new Promise((r) => setTimeout(r, 100)); } };
 
 function newMap(rel, title) {
-  const made = spawnSync(process.execPath, [UW, 'new', rel, '--title', title, '--center', '-8.6291,41.1579', '--zoom', '13'], { cwd: tmp, env, encoding: 'utf8' });
+  const made = spawnSync(process.execPath, [UW, 'new', rel, '--asked', '', '--title', title, '--center', '-8.6291,41.1579', '--zoom', '13'], { cwd: tmp, env, encoding: 'utf8' });
   assert.equal(made.status, 0, made.stdout + made.stderr);
   return path.join(tmp, rel);
 }

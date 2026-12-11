@@ -262,8 +262,20 @@ async function main() {
     // a network command on a site says so while it runs, until its hard stop at the latest: uw plan and uw validate
     // name the ones still running (lib/running.mjs)
     if (siteDir) {
-      const { markRunning } = await import('./lib/running.mjs');
-      markRunning(siteDir, { cmd, args: withoutSite(rest, siteDir), untilMs: Date.now() + (limit + 30) * 1000 });
+      const { markRunning, lookupKey, sameLookupRunning } = await import('./lib/running.mjs');
+      // the same lookup still running on this site (a place under the same id, or by the same query) is refused at
+      // once: a slow lookup was started again while the first ran, and both ended "not found yet"
+      const key = lookupKey(cmd, rest);
+      const twin = sameLookupRunning(siteDir, key);
+      if (twin) {
+        const line = `REFUSED: the same lookup is still running on this site: ${twin.label} (${twin.running_s} s so far). `
+          + 'Wait for it to finish (an exit code: write_stdin with its session), never start it again: it pins the place or lists it as "Not found yet". Nothing was looked up.';
+        if (rest.includes('--json')) process.stdout.write(JSON.stringify({ ok: false, refused: 'still_running', running: twin.label, running_s: twin.running_s, exit_code: 2 }) + '\n');
+        console.error(line);
+        process.exitCode = 2;
+        return;
+      }
+      markRunning(siteDir, { cmd, args: withoutSite(rest, siteDir), untilMs: Date.now() + (limit + 30) * 1000, key });
     }
     setDeadline(limit * 1000);
     if (limit > 0) {

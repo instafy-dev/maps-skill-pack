@@ -146,7 +146,7 @@ test('a query word that only names the area is not a name match, whatever the co
 });
 
 test('station --country finds Tokyo in Japan, not Papua New Guinea', async () => {
-  await uw(['new', 'jp', '--title', 'Japan', '--center', '139.0,36.0', '--zoom', '6']);
+  await uw(['new', 'jp', '--asked', '', '--title', 'Japan', '--center', '139.0,36.0', '--zoom', '6']);
   const bare = await uw(['station', 'jp', '--city', 'Tokyo', '--json']);
   // without a country the first place hit (Papua New Guinea) is the centre: no station near it
   assert.notEqual(bare.code, 0, bare.out + bare.err);
@@ -157,7 +157,7 @@ test('station --country finds Tokyo in Japan, not Papua New Guinea', async () =>
 });
 
 test('add-point --strict-name never puts a researched hotel on another hotel; --country drops hits elsewhere', async () => {
-  await uw(['new', 'tt', '--title', 'Taitung', '--center', TAITUNG.join(','), '--zoom', '13']);
+  await uw(['new', 'tt', '--asked', '', '--title', 'Taitung', '--center', TAITUNG.join(','), '--zoom', '13']);
   const loose = await uw(['add-point', 'tt', '--layer', 'stays', '--query', 'Kindness Hotel Taitung', '--near', TAITUNG.join(','), '--json']);
   assert.equal(loose.code, 2, 'the city word alone does not make Sheraton a match');
   const osaka = await uw(['add-point', 'jp', '--layer', 'places', '--query', 'Osaka', '--country', 'Japan', '--allow-far', '--json']);
@@ -174,7 +174,7 @@ test('add-point --strict-name never puts a researched hotel on another hotel; --
 test('add-point --strict-name: a sight\'s refusal ends with the rule to move on to the next sight after one retry', async () => {
   const RULE = 'Retried once? List it as unverified and add the next sight from the city page.';
   const LISTED = /^Listed on the map as "not found yet"/;
-  await uw(['new', 'tt2', '--title', 'Taitung', '--center', TAITUNG.join(','), '--zoom', '13']);
+  await uw(['new', 'tt2', '--asked', '', '--title', 'Taitung', '--center', TAITUNG.join(','), '--zoom', '13']);
   // the rule comes right after the line that says the place is listed as not found yet
   const afterListed = (r) => { const lines = r.err.trim().split('\n'); const i = lines.findIndex((l) => LISTED.test(l)); return i < 0 ? null : lines[i + 1] ?? null; };
   const mismatch = await uw(['add-point', 'tt2', '--layer', 'sights', '--query', 'Old Harbour Lighthouse', '--near', TAITUNG.join(','), '--strict-name']);
@@ -221,7 +221,7 @@ test('handoff --apply looks every stop up in its country and places a stop witho
     { name: 'Senso-ji', query: 'Senso-ji, Tokyo', kind: 'sight', why: 'oldest temple', source_url: 'https://example.org/sensoji' },
   ] }));
   fs.writeFileSync(path.join(dir, 'osaka.json'), JSON.stringify({ ...base, item: 'Osaka', places: [] }));
-  await uw(['new', 'trip', '--title', 'Japan by train', '--center', '137.0,35.5', '--zoom', '6']);
+  await uw(['new', 'trip', '--asked', '', '--title', 'Japan by train', '--center', '137.0,35.5', '--zoom', '6']);
   const r = await uw(['handoff', dir, '--site', 'trip', '--apply', '--route', 'Tokyo:2,Osaka:1', '--start', '2027-04-01', '--no-source-check', '--json'], {}, tmp);
   const res = JSON.parse(r.out.slice(r.out.lastIndexOf('\n{') + 1));
   const stations = Object.fromEntries(readFC('trip', 'stations').features.map((f) => [f.properties.id, f]));
@@ -296,7 +296,7 @@ test('generic commands ask the adapter area registry, never a country test', () 
 });
 
 test('validate flags raw coordinates in text people read and day texts without a source that day', async () => {
-  await uw(['new', 'lint', '--title', 'Lint', '--center', '10,50', '--zoom', '12']);
+  await uw(['new', 'lint', '--asked', '', '--title', 'Lint', '--center', '10,50', '--zoom', '12']);
   const dataDir = path.join(tmp, 'lint', 'data');
   fs.writeFileSync(path.join(dataDir, 'stays.geojson'), JSON.stringify({ type: 'FeatureCollection', features: [
     { type: 'Feature', geometry: { type: 'Point', coordinates: [10, 50] }, properties: { id: 'a', name: 'A', why: '4 min walk to 121.60681,23.98207' } }] }));

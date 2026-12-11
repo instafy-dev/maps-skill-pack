@@ -48,7 +48,7 @@ test('numbers and fixed words only: never a title, a place name or a day title',
 
 test('the map page sets its description once its layers are drawn (context dots are not places)', { skip: pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)', timeout: 120000 }, async () => {
   const site = path.join(tmp, 'site');
-  execFileSync(process.execPath, [path.join(SKILL, 'scripts', 'uw.mjs'), 'new', site, '--title', 'Lisbon weekend', '--center', '-9.14,38.71', '--zoom', '13'], { stdio: 'pipe' });
+  execFileSync(process.execPath, [path.join(SKILL, 'scripts', 'uw.mjs'), 'new', site, '--asked', '', '--title', 'Lisbon weekend', '--center', '-9.14,38.71', '--zoom', '13'], { stdio: 'pipe' });
   const point = (id, name, lng) => ({ type: 'Feature', properties: { id, name }, geometry: { type: 'Point', coordinates: [lng, 38.71] } });
   fs.writeFileSync(path.join(site, 'data', 'sights.geojson'), JSON.stringify({ type: 'FeatureCollection', features: [point('a', 'Torre de Belém', -9.21), point('b', 'Pastéis de Belém', -9.2), point('c', 'Alfama', -9.13)] }));
   fs.writeFileSync(path.join(site, 'data', 'dots.geojson'), JSON.stringify({ type: 'FeatureCollection', features: [point('d', 'Some café', -9.14), point('e', 'Another café', -9.15)] }));

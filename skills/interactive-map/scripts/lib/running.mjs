@@ -35,12 +35,33 @@ export function commandLabel(cmd, args = [], max = 110) {
   return line;
 }
 
-/** Mark this process as running `uw <cmd> <args>` on the site in `dir` until it exits (at the latest `untilMs`).
- *  Returns a function that removes the mark (it is removed on exit too). */
-export function markRunning(dir, { cmd, args = [], untilMs, env = process.env, pid = process.pid }) {
+/** What a lookup looks up, so the same one is never started twice while it runs: `uw add-point` of a place under its
+ *  id in a layer ("add-point sights:petrin"), or by its query when it has no id; null for any other command. A lookup
+ *  that was slow was started again under its id while the first still ran (its own line said "never start it again"),
+ *  and both ended "not found yet". `args`: the command's arguments as given. Pure. */
+export function lookupKey(cmd, args = []) {
+  if (cmd !== 'add-point') return null;
+  const val = (flag) => {
+    for (let i = 0; i < args.length; i++) {
+      const a = String(args[i]);
+      if (a === `--${flag}`) return args[i + 1] != null ? String(args[i + 1]) : null;
+      if (a.startsWith(`--${flag}=`)) return a.slice(flag.length + 3);
+    }
+    return null;
+  };
+  const layer = val('layer') || '';
+  const id = val('id');
+  if (id) return `add-point ${layer}:${id}`;
+  const what = val('query') ?? val('osm') ?? val('at');
+  return what ? `add-point ${layer}?${String(what).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()}` : null;
+}
+
+/** Mark this process as running `uw <cmd> <args>` on the site in `dir` until it exits (at the latest `untilMs`), with
+ *  what it looks up (`key`: lookupKey's). Returns a function that removes the mark (it is removed on exit too). */
+export function markRunning(dir, { cmd, args = [], untilMs, env = process.env, pid = process.pid, key = null }) {
   if (!env.UW_RUN_ID) env.UW_RUN_ID = String(pid);
   const file = path.join(stateDirOf(dir, env), DIR, `${pid}.json`);
-  const entry = { pid, run: env.UW_RUN_ID, cmd, label: commandLabel(cmd, args), started_at: new Date().toISOString(), until: new Date(untilMs).toISOString() };
+  const entry = { pid, run: env.UW_RUN_ID, cmd, label: commandLabel(cmd, args), started_at: new Date().toISOString(), until: new Date(untilMs).toISOString(), ...(key ? { key } : {}) };
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(entry));
@@ -68,10 +89,17 @@ export function stillRunning(dir, { env = process.env, now = Date.now(), pid = p
         try { fs.unlinkSync(file); } catch { /* removed by its own process */ }
         continue;
       }
-      out.push({ pid: e.pid, cmd: e.cmd, label: e.label, started_at: e.started_at, running_s: Math.max(0, Math.round((now - Date.parse(e.started_at)) / 1000)) });
+      out.push({ pid: e.pid, cmd: e.cmd, label: e.label, started_at: e.started_at, running_s: Math.max(0, Math.round((now - Date.parse(e.started_at)) / 1000)), ...(e.key ? { key: e.key } : {}) });
     }
   }
   return out.sort((a, b) => String(a.started_at).localeCompare(String(b.started_at)));
+}
+
+/** The same lookup (`key`: lookupKey's) still running on the site in `dir`, by another run: its entry
+ *  (stillRunning's), or null. */
+export function sameLookupRunning(dir, key, opts = {}) {
+  if (!key) return null;
+  return stillRunning(dir, opts).find((r) => r.key === key) || null;
 }
 
 /** `uw add-point --layer sights --query "…" (35 s so far); uw stay … (4 s so far)` */

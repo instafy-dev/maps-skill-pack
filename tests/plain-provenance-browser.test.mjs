@@ -28,7 +28,7 @@ const JARGON = /routed|OSM tag|OSRM|FOSSGIS|in OpenStreetMap/;
 
 test('a stay\'s card and the Map key read in plain words; how it is known is one tap away; the title wraps', { skip: pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)', timeout: 120000 }, async () => {
   const dir = path.join(tmp, 'site');
-  const r = spawnSync(process.execPath, [UW, 'new', dir, '--title', 'Where to stay and what to see each day', '--center', '-9.1375,38.7115', '--zoom', '15'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [UW, 'new', dir, '--asked', '', '--title', 'Where to stay and what to see each day', '--center', '-9.1375,38.7115', '--zoom', '15'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   // the reason and its "how" exactly as uw stay writes them
   const [pick] = rankStays([{ name: 'Pestana Rua Augusta', coord: [-9.1372, 38.7101], walk_min: 2, walk_m: 161, walk_basis: 'routed', registered: false, osm_kind: 'hotel', stars: '4', group: 'hotel' }], { to: 'Baixa' });

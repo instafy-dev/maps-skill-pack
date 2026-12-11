@@ -4,6 +4,7 @@
 // hotel of its chain that shared one word of it ("The Editory Boulevard Hotel" for "The Editory House Ribeira"), and a
 // square known by its English name was refused because none of its words names a place on its own ("Main Square" for
 // "Main Market Square"). Pure: no network, no files.
+import { foldName } from './util.mjs';
 
 // Words that say what kind of place a name is, or where, never which one: a name's word that is one of these does not
 // tell two places apart (hotel, taipei, 飯店 …). City and country words are not listed here: they are taken from where
@@ -35,7 +36,7 @@ const MODIFIER = new Set(['grand', 'main', 'central', 'new', 'old', 'north', 'so
 const OPPOSITE = { old: 'new', new: 'old', north: 'south', south: 'north', east: 'west', west: 'east', upper: 'lower', lower: 'upper', great: 'little', little: 'great' };
 // a word of an alphabet (Latin, Greek, Cyrillic …) or a number; scripts written without spaces are compared by pairs
 const WORD = /(?:(?![\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af])[\p{L}\p{N}])+/gu;
-const fold = (x) => String(x ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const fold = (x) => foldName(x);
 /** A generic word, or its plural ("Vatican Museums", "Galleries"): a word of what kind of place a name is. */
 export const isGeneric = (t) => GENERIC.has(t) || (t.length > 3 && t.endsWith('s') && (GENERIC.has(t.slice(0, -1))
   || (t.endsWith('es') && GENERIC.has(t.slice(0, -2))) || (t.endsWith('ies') && GENERIC.has(`${t.slice(0, -3)}y`))));
@@ -144,9 +145,15 @@ export function holdsName(query, names, area = [], { type = null, strip = null, 
   return own.some((n) => { const w = plain(n); return w.length >= 2 && w.every((x) => set.has(x)) && its(w, asked[0]) && its(w, asked[asked.length - 1]); }) || (business ? false : null);
 }
 
-/** Do two names name one place: either holds the other (holdsName, both ways: "Wawel Castle" and "Wawel Royal Castle").
- *  `area` as distinctiveWords'. Pure. */
-export const sameNamed = (a, b, area = []) => holdsName(a, [b], area) === true || holdsName(b, [a], area) === true;
+/** A name as two names are found the same: case, accents and punctuation folded ("Gdańsk" is "Gdansk", "St. Vitus"
+ *  "St Vitus"). Pure. */
+export const nameKey = (s) => fold(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** Are two names the same name (nameKey's)? Pure. */
+export const sameName = (a, b) => { const k = nameKey(a); return k !== '' && k === nameKey(b); };
+/** Do two names name one place: the same name (sameName: a city's name is that city, though it is also the name of
+ *  where the candidates are), or either holds the other (holdsName, both ways: "Wawel Castle" and "Wawel Royal
+ *  Castle"). `area` as distinctiveWords'. Pure. */
+export const sameNamed = (a, b, area = []) => sameName(a, b) || holdsName(a, [b], area) === true || holdsName(b, [a], area) === true;
 
 // the words a street's name says it is a street with ("Avenue des Champs-Élysées": avenue), in the languages the map's
 // cities use most

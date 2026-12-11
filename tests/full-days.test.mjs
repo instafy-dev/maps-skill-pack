@@ -155,7 +155,7 @@ const SIGHTS = [
 const pin = (site, s) => uw(['add-point', site, '--layer', 'sights', '--at', s.at.join(','), '--name', s.name, '--id', s.id, '--props-file', '-', '--json'],
   { input: JSON.stringify({ stop: 'seville', source_url: s.page, source: new URL(s.page).hostname.replace(/^www\./, ''), why: `see ${s.name}` }) });
 const newTrip = async (site) => {
-  assert.equal((await uw(['new', site, '--title', '3 days in Seville', '--ask', 'Where to stay and what to see', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', '3 days in Seville', '--ask', 'Where to stay and what to see', '--center', CITY.join(','), '--zoom', '13', '--expect', 'Seville:3'])).code, 0);
   const stop = await uw(['add-point', site, '--layer', 'stops', '--at', CITY.join(','), '--name', 'Seville', '--kind', 'city', '--id', 'seville', '--props', '{"nights":3}']);
   assert.equal(stop.code, 0, stop.out + stop.err);
 };
@@ -463,7 +463,7 @@ test('a place to stay cites its own record in OpenStreetMap, never the licence p
 
 test('a square the search found first stays the square: an artwork of its name on it is not the square mapped twice; a farm is', async () => {
   const site = 'sv-square';
-  assert.equal((await uw(['new', site, '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Seville', '--center', CITY.join(','), '--zoom', '13'])).code, 0);
   const sight = (id, q) => uw(['add-point', site, '--layer', 'sights', '--query', q, '--country', 'ES', '--strict-name', '--near', CITY.join(','), '--id', id, '--props-file', '-', '--json'],
     { input: JSON.stringify({ stop: 'seville', source_url: `https://www.visitasevilla.es/en/${id}`, source: 'visitasevilla.es' }) });
   const r = await sight('plaza-espana', 'Plaza de España, Seville');
@@ -500,7 +500,7 @@ test('the trip guide asks for 2-3 sourced places a full day, not a city, says wh
   assert.match(md, /- Dropping a place, only when the person asks: `uw set <site> <layer>:<id> --remove` \(one they named: `--unset asked --remove`\), then remove its item and reword its day's text\. Never remove a place the person named, or one pinned to see, to get past a refusal or a failing check/);
   // the reply names a day left with one place to see, or with none, when the time ran out, and offers more (with time
   // left, the turn adds places: uw validate fails)
-  assert.match(md, /5\. Each day as `uw plan` printed it \("Days for the reply": no place it does not name; one not checked is said so\), with highlights or warnings worth acting on \(a closure, a pass to buy\) only from the pages you opened\. When the time ran out with `uw validate` failing, or naming a full day with one place to see, say plainly what is missing, as the last `uw plan` and `uw validate` name it \("<day> has nothing to see yet", "<day> has one place to see", "no days yet: <day> needs one more place", "<place> is not checked yet", "<place> you named is on no day"\), never with a cause they do not give\. Never ask the person to add a place: say which day is short and offer to add one\./);
+  assert.match(md, /5\. Each day as `uw validate` printed it last \("Days for the reply, as the plan stands now": copy them; no place it does not name; one not checked is said so, a checked one may name its source\), with highlights or warnings worth acting on \(a closure, a pass to buy\) only from the pages you opened\. When the time ran out with `uw validate` failing, or naming a full day with one place to see, say plainly what is missing, as the last `uw plan` and `uw validate` name it \("<day> has nothing to see yet", "<day> has one place to see", "no days yet: <day> needs one more place", "<place> is not checked yet", "<place> you named is on no day"\), never with a cause they do not give\. Never ask the person to add a place: say which day is short and offer to add one\./);
   // no line of the pack asks for 2-3 a city or a stop any more: three sights in one city are one a day for three days
   const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
   const said = walk(SKILL).filter((f) => /\.(md|mjs|json)$/.test(f))

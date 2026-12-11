@@ -42,7 +42,7 @@ const NEAR = VIA.join(',');
 
 // the three-hotel Taipei map up to Phase A's places (MRT stations + cafés), as in the Instafy run
 async function phaseA(site) {
-  assert.equal((await uw(['new', site, '--title', 'Taipei: which hotel?', '--center', NEAR, '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Taipei: which hotel?', '--center', NEAR, '--zoom', '14'])).code, 0);
   for (const [q, id] of [['Via Hotel Loft, Taipei', 'via-loft'], ['Everstar Hotel, Taipei', 'everstar'], ['Lore Hotel, Taipei', 'lore']]) {
     const r = await uw(['add-point', site, '--layer', 'hotels', '--query', q, '--near', NEAR, '--id', id]);
     assert.equal(r.code, 0, r.err);
@@ -102,7 +102,7 @@ test('Phase A only: enrich + question give lettered options and a verdict; pendi
 });
 
 test('question with nothing measured yet is skipped (exit 4) and says what to run', async () => {
-  assert.equal((await uw(['new', 'bare', '--title', 't', '--center', NEAR, '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', 'bare', '--asked', '', '--title', 't', '--center', NEAR, '--zoom', '14'])).code, 0);
   assert.equal((await uw(['add-point', 'bare', '--layer', 'hotels', '--query', 'Via Hotel Loft, Taipei', '--near', NEAR, '--id', 'via-loft'])).code, 0);
   assert.equal((await uw(['add-point', 'bare', '--layer', 'hotels', '--query', 'Lore Hotel, Taipei', '--near', NEAR, '--id', 'lore'])).code, 0);
   const before = cfgText('bare');
@@ -263,7 +263,7 @@ test('question: a criterion every option ties on stays visible ("always") instea
 });
 
 test('add-point: a hanging Photon is skipped and the place is listed as "Not found yet"', async () => {
-  assert.equal((await uw(['new', 'ams', '--title', 't', '--center', '4.8897,52.3740', '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', 'ams', '--asked', '', '--title', 't', '--center', '4.8897,52.3740', '--zoom', '14'])).code, 0);
   const r = await uw(['add-point', 'ams', '--layer', 'hotels', '--query', 'Hotel V Nesplein, Amsterdam', '--near', '4.8897,52.3740', '--id', 'v', '--timeout', '3'],
     { UW_PHOTON: mock.url + '/hang' });
   assert.equal(r.code, 4, r.err);
@@ -275,7 +275,7 @@ test('add-point: a hanging Photon is skipped and the place is listed as "Not fou
 });
 
 test('places: Overpass busy → stations and cafés come from Photon; the verdict is real (not a tie)', async () => {
-  assert.equal((await uw(['new', 'fb', '--title', 'Taipei: which hotel?', '--center', NEAR, '--zoom', '14'])).code, 0);
+  assert.equal((await uw(['new', 'fb', '--asked', '', '--title', 'Taipei: which hotel?', '--center', NEAR, '--zoom', '14'])).code, 0);
   for (const [q, id] of [['Via Hotel Loft, Taipei', 'via-loft'], ['Everstar Hotel, Taipei', 'everstar'], ['Lore Hotel, Taipei', 'lore']])
     assert.equal((await uw(['add-point', 'fb', '--layer', 'hotels', '--query', q, '--near', NEAR, '--id', id])).code, 0);
   const busy = { UW_OVERPASS: mock.url + '/busy/api/interpreter' };

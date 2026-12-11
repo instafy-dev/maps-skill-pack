@@ -189,7 +189,7 @@ test('a feature stands for an item by its id, stop or a name that names it as a 
 
 test('validate fails while a stop asked for is not on the map, from the config or from --expect', async () => {
   const site = 'v-site';
-  assert.equal((await uw(['new', site, '--title', 'Trip', '--center', '11,50.5', '--zoom', '7', '--expect', 'Alpha:3,Beta:2'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Trip', '--center', '11,50.5', '--zoom', '7', '--expect', 'Alpha:3,Beta:2'])).code, 0);
   assert.deepEqual(cfgOf(site).expect, [{ name: 'Alpha', nights: 3 }, { name: 'Beta', nights: 2 }]);
   const none = await uw(['validate', site]);
   assert.equal(none.code, 1, none.out);
@@ -215,7 +215,7 @@ test('validate fails while a stop asked for is not on the map, from the config o
 
 test('validate counts the stops on the map, also when one of them is in no day of the plan', async () => {
   const site = 'count-site';
-  assert.equal((await uw(['new', site, '--title', 'Trip', '--center', '11,50.5', '--zoom', '7', '--expect', 'Alpha:2,Beta:2,Gamma:2'])).code, 0);
+  assert.equal((await uw(['new', site, '--asked', '', '--title', 'Trip', '--center', '11,50.5', '--zoom', '7', '--expect', 'Alpha:2,Beta:2,Gamma:2'])).code, 0);
   for (const [id, c] of [['beta', '11.003,50.503'], ['gamma', '12.002,51.001']]) {
     assert.equal((await uw(['add-point', site, '--layer', 'stations', '--at', c, '--name', `${id[0].toUpperCase()}${id.slice(1)} Station`, '--id', id])).code, 0);
   }
@@ -233,7 +233,7 @@ test('a city whose plain Wikipedia title is ambiguous is found as "<Name> City" 
   mock.state.wikiOn = true;
   try {
     const site = 'wiki-site';
-    await uw(['new', site, '--title', 'Trip', '--center', '11,50.5', '--zoom', '7']);
+    await uw(['new', site, '--asked', '', '--title', 'Trip', '--center', '11,50.5', '--zoom', '7']);
     const beta = await uw(['station', site, '--city', 'Beta', '--country', 'Testland', '--nights', '2']);
     assert.equal(beta.code, 0, beta.out + beta.err);
     assert.match(beta.out, /City centre: Beta City @ 11,50\.5/);
@@ -249,7 +249,7 @@ test('a city whose plain Wikipedia title is ambiguous is found as "<Name> City" 
 
 test('handoff --apply keeps the route as "expect", places a late stop on its second try, and says loudly which stop is still missing', async () => {
   const site = 'apply-site';
-  await uw(['new', site, '--title', 'Trip', '--center', '11,50.5', '--zoom', '7']);
+  await uw(['new', site, '--asked', '', '--title', 'Trip', '--center', '11,50.5', '--zoom', '7']);
   mock.hits.lodgingSeen = false;
   const r = await uw(['handoff', path.join(tmp, 'handoff', 'trip'), '--site', site, '--apply', '--route', 'Alpha:3,Beta:2,Gamma:2,Alpha:1', '--start', '2027-05-01', '--no-source-check', '--json']);
   assert.equal(r.code, 3, `exit 3 = requested stops missing\n${r.out.slice(-4000)}${r.err}`);
@@ -285,7 +285,7 @@ test('handoff --apply keeps the route as "expect", places a late stop on its sec
 
 test('the printed report starts and ends with the requested stops the map leaves out', async () => {
   const site = 'apply-printed';
-  await uw(['new', site, '--title', 'Trip', '--center', '11,50.5', '--zoom', '7']);
+  await uw(['new', site, '--asked', '', '--title', 'Trip', '--center', '11,50.5', '--zoom', '7']);
   const r = await uw(['handoff', path.join(tmp, 'handoff', 'trip'), '--site', site, '--apply', '--route', 'Alpha:3,Gamma:2,Alpha:1', '--start', '2027-05-01', '--no-source-check']);
   assert.equal(r.code, 3, r.out.slice(-3000));
   const report = r.out.slice(r.out.lastIndexOf('\nhandoff --apply:') - 400);

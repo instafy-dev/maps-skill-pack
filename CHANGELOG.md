@@ -3,6 +3,65 @@
 All notable changes to this pack. Versions follow [semantic versioning](https://semver.org/); the release tag is
 `v<version>` and `skills/interactive-map/.instafy-pack.json` carries the same version.
 
+## 0.1.42 (2026-12-11)
+
+- **`uw new` always takes `--asked`.** A trip's map was made with no list of the places its message named, so the
+  castle it named had no mark. `uw new` now refuses to run without `--asked "<place>, …"` (`--asked ""` when the
+  message names none), so the turn decides what the message names; SKILL.md step 3, the trip guide and recipe 0 give
+  it.
+- **A trip's own city is never a place the person named.** A map kept its city as a place the person named; its check
+  never took the stop of that name for it (the city's name is also the name of where the candidates are), and the turn
+  pinned the city as a sight to pass it. A name of `--asked` that is one of the `--expect` stops is now dropped by
+  `uw new`, and said ("the stop is that place"); `uw add-point` and `uw station` drop it from a list that holds it once
+  they pin that stop, and say so; `uw validate` counts a stop of that name as that place.
+- **Names compare with case and accents folded everywhere.** A letter with a stroke or a ligature folds to its plain
+  letters too ("Łódź" is "Lodz", as "Gdańsk" is "Gdansk"; util.mjs `foldName`), in the places named, the stops a map
+  expects, the "not found yet" list, the one-place-one-pin rule, the stops of one city, a page's check that it names
+  its place and the ids made from a name; two names that are the same name name one place.
+- **A day the person described is one day.** A trip's message asked for "one day around the old town and the
+  castle", and the plan split those places over the first day and the last. `uw plan … --day "<their words>: <id>,
+  <id>"` (once per day) keeps those places on one day, the stop's first full day free of another, whatever their
+  areas, its text starting with their words; the plan keeps them (`"together"`), so the same command run again keeps
+  that day (`--day ""` takes it off), the day-places check leaves its places alone, and `uw validate` warns while they
+  sit on different days.
+- **`uw validate` ends with the plan's days as they stand.** A reply called the castle "not checked" after its pin
+  had been given its page, and left out the cathedral the plan had on its first day. Pass or fail, `uw validate` now
+  prints the days as the plan stands, each place with its source or "(not checked)" ("Days for the reply, as the plan
+  stands now"; JSON `days_for_the_reply`), before its last line; the trip guide's reply copies those days.
+- **A lookup still running is never started again.** A slow lookup was started again under its id while the first
+  still ran, and both ended "not found yet". A second `uw add-point` for an id still being looked up on the site (or
+  for the same query, with no id) is refused at once (exit 2, `"refused": "still_running"`), with nothing looked up.
+- **A stay's English name is its own.** A hotel pin found while Overpass was busy took the English name of another
+  hotel 100 m away, the first the English search listed, and an id made from that name. `uw stay` takes a pick's
+  English name only from that same object: an OpenStreetMap pick by its own id, a register's pick by the
+  OpenStreetMap lodging of its very name; the id is made from it, else from the pick's own key. Its output says the
+  picks are the nearest, not judged good (with search on, a page of places asked for as good searches once for what
+  makes them so), and names a pick tagged five stars or more.
+- **A pin's area is the district its point lies in.** A cathedral inside a castle read as the district its street runs
+  into, and a square as the quarter next to it. `uw add-point` looks up the districts around a place's point (one
+  Overpass `is_in` lookup, at most 6 s; lib/district.mjs): the address's district when the point lies in it, else the
+  finest district-like area that holds the point; none found, or no answer in time, leaves the area out, never the
+  address's.
+- **A ride with no timetable is a range, and keeps the next city's day when it leaves the afternoon free.** A
+  two-city trip gave the second city's first day to a ride estimated at one pace for every line ("about 3.5 h", the
+  timetable's ride is about 2 h). A leg with no sourced time is now an estimate given as a range from its rail
+  distance (the track's when it follows it, else the straight line × 1.25: "about 2–3.5 h by train (estimate from 265
+  km; check the timetable)"), and the day a stop is reached is one of its days when its ride, leaving by mid-morning,
+  leaves the afternoon free (plan-checks.json `leave_at` and `arrival_ride_max_min`: 10:00 and 3.5 h, by its sourced
+  time or the slow end of its estimate); that leg says "leave by mid-morning, arrive around 13:30". The plan's lines
+  say an estimated ride as one ("a ride of about 2–3.5 h, an estimate").
+- **A leg links a timetable only from what the lookup holds.** `uw legs` links a leg with neither a duration nor a link
+  only to its stations' operator site as OpenStreetMap tags it (`operator:website`, else `website`, named by
+  `operator`; one lookup), else the plan says "check the timetable" with no link.
+- **Each base line gives its station's distance.** A two-city map whose stops are the cities, with their stations on
+  the map, gave the walk to the centre and nothing of the station. Each base line now names the station and how far it
+  is ("· 2.6 km from Bordeaux-Saint-Jean: taxi or local bus"; under 1.5 km, "about N min walk to …").
+- **The guides.** reference/itinerary.md, several-stops.md and config.md: `--asked` always, never an area, a kind or
+  the trip's own city; a day the message describes as `--day`; every day the person asked for planned or named as the
+  day they travel; the reply's days copied from `uw validate`; a ride said as an estimate with its range, linked only
+  where the leg links a timetable; a five-star stay named so when the reply assumed mid-range; nothing judged good
+  unless a page cited says so.
+
 ## 0.1.41 (2026-11-23)
 
 - **A base line walks to the place its stay was found near.** A two-city map read "Base: Hotel Plaza · 2 min walk to

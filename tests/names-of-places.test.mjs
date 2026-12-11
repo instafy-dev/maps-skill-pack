@@ -206,14 +206,14 @@ test('a place the person named, refused by their name with no id and pinned by i
 test('a sight looked up by its English name while the place search is slow: its English name is read before a refusal; with no name readable it is taken and said; a hotel is not', async () => {
   // the search slow (its English pass skipped) and Overpass busy: the English name is read on the way to a refusal
   const site = 'krakow-slow';
-  ok(await uw(['new', site, '--title', 'Kraków', '--center', KRAKOW.join(','), '--zoom', '13'], { lookups: 'slow-1.json' }));
+  ok(await uw(['new', site, '--asked', '', '--title', 'Kraków', '--center', KRAKOW.join(','), '--zoom', '13'], { lookups: 'slow-1.json' }));
   const pinned = ok(await uw(['add-point', site, '--layer', 'sights', '--query', 'Wawel Castle, Kraków', '--strict-name', '--near', KRAKOW.join(','), '--id', 'wawel', '--json'],
     { english: 'Wawel Royal Castle', state: 'busy', slow: true, lookups: 'slow-1.json' }));
   assert.equal(pinned.json.chosen.name_en, 'Wawel Royal Castle');
   assert.doesNotMatch(pinned.err, /could not be read/);
   // neither the English names nor the other names can be read: the sight that shares the name's word is taken, and said
   const blind = 'krakow-blind';
-  ok(await uw(['new', blind, '--title', 'Kraków', '--center', KRAKOW.join(','), '--zoom', '13'], { lookups: 'slow-2.json' }));
+  ok(await uw(['new', blind, '--asked', '', '--title', 'Kraków', '--center', KRAKOW.join(','), '--zoom', '13'], { lookups: 'slow-2.json' }));
   const taken = await uw(['add-point', blind, '--layer', 'sights', '--query', 'Wawel Castle, Kraków', '--strict-name', '--near', KRAKOW.join(','), '--id', 'wawel'],
     { state: 'en-busy', slow: true, lookups: 'slow-2.json' });
   assert.equal(taken.code, 0, taken.out + taken.err);
@@ -252,7 +252,7 @@ test('a name with a word of its own carries the title, the "Central" and the cod
   assert.equal(holdsName('Vatican Museums, Rome', ['Musei Vaticani'], ['Roma', 'Italia'], { type: 'tourism=museum' }), true);
   // end to end: the theatre and the hotel are refused, and listed as not found yet
   const site = 'madrid';
-  ok(await uw(['new', site, '--title', 'Madrid', '--center', MADRID.join(','), '--zoom', '13']));
+  ok(await uw(['new', site, '--asked', '', '--title', 'Madrid', '--center', MADRID.join(','), '--zoom', '13']));
   const theatre = await uw(['add-point', site, '--layer', 'venues', '--query', 'Teatro Real, Madrid', '--near', MADRID.join(','), '--id', 'teatro-real']);
   assert.equal(theatre.code, 2, theatre.out + theatre.err);
   const hotel = await uw(['add-point', site, '--layer', 'hotels', '--query', 'Hotel Plaza, Sevilla', '--near', SEVILLE.join(','), '--allow-far', '--id', 'plaza']);
@@ -265,14 +265,14 @@ test('a name with a word of its own carries the title, the "Central" and the cod
 
 test('a sight that is a main road is that road by its usual name; a street is still never a venue, nor a sight by a word of its name', async () => {
   const site = 'paris';
-  ok(await uw(['new', site, '--title', 'Paris', '--center', PARIS.join(','), '--zoom', '12']));
+  ok(await uw(['new', site, '--asked', '', '--title', 'Paris', '--center', PARIS.join(','), '--zoom', '12']));
   const avenue = ok(await uw(['add-point', site, '--layer', 'sights', '--query', 'Champs-Élysées, Paris', '--near', PARIS.join(','), '--id', 'champs', '--json']));
   assert.deepEqual([avenue.json.chosen.name, avenue.json.chosen.type], ['Avenue des Champs-Élysées', 'highway=primary']);
   const venue = await uw(['add-point', site, '--layer', 'venues', '--query', 'Champs-Élysées, Paris', '--near', PARIS.join(','), '--id', 'champs-venue']);
   assert.equal(venue.code, 2, venue.out + venue.err);
   assert.match(venue.err, /found a street named "Avenue des Champs-Élysées"/);
   const other = 'manchester';
-  ok(await uw(['new', other, '--title', 'Manchester', '--center', MANCHESTER.join(','), '--zoom', '12']));
+  ok(await uw(['new', other, '--asked', '', '--title', 'Manchester', '--center', MANCHESTER.join(','), '--zoom', '12']));
   const street = await uw(['add-point', other, '--layer', 'sights', '--query', 'Brentford, Manchester', '--near', MANCHESTER.join(','), '--id', 'brentford']);
   assert.equal(street.code, 2, street.out + street.err);
   assert.match(street.err, /found a street named "Brentford Street" \[highway=residential\]/);
@@ -280,7 +280,7 @@ test('a sight that is a main road is that road by its usual name; a street is st
 
 test('the day a stop is reached after a short ride counts a place pinned with no page as uw plan counts it', async () => {
   const site = 'two-cities';
-  ok(await uw(['new', site, '--title', 'Two cities', '--center', '-5.99,37.38', '--zoom', '8']));
+  ok(await uw(['new', site, '--asked', '', '--title', 'Two cities', '--center', '-5.99,37.38', '--zoom', '8']));
   const dir = path.join(tmp, site);
   fs.writeFileSync(path.join(dir, 'data', 'sights.geojson'), JSON.stringify({ type: 'FeatureCollection', features: [
     { type: 'Feature', geometry: { type: 'Point', coordinates: [-3.58811, 37.176055] }, properties: { id: 'alhambra', name: 'Alhambra', stop: 'granada' } }] }));
@@ -296,7 +296,7 @@ test('the day a stop is reached after a short ride counts a place pinned with no
 
 test('a stop expected by the person\'s word for a city is the station uw station found by the city\'s local name', async () => {
   const site = 'sevilla';
-  ok(await uw(['new', site, '--title', 'Seville', '--center', SEVILLE.join(','), '--zoom', '8', '--expect', 'Seville:2']));
+  ok(await uw(['new', site, '--asked', '', '--title', 'Seville', '--center', SEVILLE.join(','), '--zoom', '8', '--expect', 'Seville:2']));
   const s = ok(await uw(['station', site, '--city', 'Sevilla', '--country', 'Spain', '--nights', '2', '--json']));
   assert.deepEqual([s.json.feature.station_of, s.json.feature.station_of_en], ['Sevilla', 'Seville']);
   const v = await uw(['validate', site, '--json']);

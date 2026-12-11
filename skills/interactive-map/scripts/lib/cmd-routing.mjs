@@ -1,7 +1,8 @@
 // `route` (FOSSGIS OSRM), `isochrone` (FOSSGIS Valhalla), `legs` (ordered trip legs between stops).
 import { parseArgs, makeOut, parseList, parseDuration, fmtMinutes, haversine, roundCoords, round6, slugify,
   simplifyLine, sleep, UsageError, UserError } from './util.mjs';
-import { isSkip } from './net.mjs';
+import { isSkip, overpass, withCap } from './net.mjs';
+import { featureNames } from './expect.mjs';
 import { routeLookup, isochroneLookup, OSRM_MODES } from './route-lookups.mjs';
 import { openSite, checkLayerId, writeOwnedLayer, assertOwned, layerHint, registerLayer, resolvePoint, loadLayer } from './site.mjs';
 import { politeFetch, pageText } from './cmd-cite.mjs';
@@ -29,7 +30,10 @@ export const helps = {
   conventional rail, hsr legs high-speed lines (either when the other has no path); the card says "km by rail". A leg
   with no connected track near both stops stays an arc ("≈ straight line") and is listed. --modes/--durations: one
   value per leg (stops-1), or a single value used for every leg. Props: id leg-1…, name "A → B", from, to, mode, emoji,
-  duration, duration_min, distance_km, track (true when it follows the track), track_km.`,
+  duration, duration_min, distance_km, track (true when it follows the track), track_km. A leg with neither a
+  duration nor a link takes one only from what OpenStreetMap holds for its stations (a stop's own station, or the
+  station on the map of the city it is: its operator's site, "operator:website", else its "website", with "operator"
+  as the link's name; one lookup): else uw plan says "check the timetable" with no link, never a page nobody gave it.`,
 };
 
 // Shown by the engine in the map credits (GeoJSON top-level "attribution"). FOSSGIS asks for a "fix the map" link.
@@ -236,16 +240,66 @@ export async function legs(argv) {
     features.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: geom }, properties: props });
   }
   const unconfirmed = args['no-source-check'] ? [] : await confirmLegDurations(features);
+  const linked = await stationTimetables(site, stops, features, modes);
   const w = writeOwnedLayer(site, layer, { type: 'FeatureCollection', features }, { cmd: 'legs', args: { stops: args.stops }, force: args.force, out });
   const hint = layerHint(site, layer, 'legs', { style: { color: '#0ea5e9' } });
   const registered = registerLayer(site, hint);
   out.result({ ok: true, layer, file: w.rel, count: features.length, legs: features.map((f) => f.properties), no_track: noTrack, ...(followMissing ? { follow_missing: args.follow } : {}),
     ...(unconfirmed.length ? { unconfirmed_durations: unconfirmed } : {}), registered_layer: registered ? hint : null }, [
     `Wrote ${n} leg(s) to ${w.rel}: ` + features.map((f) => `${f.properties.emoji || ''}${f.properties.name}${f.properties.duration ? ` (${f.properties.duration})` : ''}${f.properties.track ? ` [${f.properties.track_km} km by rail]` : ''}`).join(' · '),
+    linked ? `Linked ${linked} leg(s) to their station's operator site as OpenStreetMap tags it (where to check the times; no time taken from it).` : null,
     unconfirmed.length ? `Dropped ${unconfirmed.length} duration(s) their page does not state: ${unconfirmed.map((u) => `${u.leg} gave ${u.gave}, ${u.page_says ? `the page says ${u.page_says}` : 'the page states no travel time'}`).join(' · ')}. Copy the page's own number (a range stays a range) and run legs again, or leave it empty; the card links the page to check the times.` : null,
     noTrack.length ? `No connected track for: ${noTrack.join(' · ')} (drawn as arcs, each card says "Drawn straight"). ${followPartial ? `Part of the track did not load: ${followPartial.refetch || 'run uw lines again'}, then this command again.` : 'Fetch more track (uw lines … --kinds rail,hsr with a wider --bbox) or leave them.'}` : null,
     registered,
   ]);
+}
+
+/** The site OpenStreetMap tags a leg's stations with, as where to check its times: a leg with neither a duration nor a
+ *  link (none given) takes its first station's operator site ("operator:website", else the station's "website" or
+ *  "contact:website"; https only), named by its "operator", from one lookup of the stations' tags. A stop that is not
+ *  a station stands for the station the map has of it (uw station: "station_of"). Nothing found, or no answer in time:
+ *  the leg keeps no link. Mutates the features; → how many were linked. */
+async function stationTimetables(site, stops, features, modes) {
+  const want = features.map((f, i) => (!f.properties.duration_source_url && !f.properties.timetable_url && !['flight', 'walk', 'car', 'taxi', 'bike'].includes(modes[i]) ? i : -1)).filter((i) => i >= 0);
+  if (!want.length) return 0;
+  let mapStations = null;
+  const stationsOnMap = () => {
+    if (mapStations) return mapStations;
+    const layers = (Array.isArray(site.config?.layers) ? site.config.layers : []).filter((l) => l?.id && l.type === 'points');
+    mapStations = layers.flatMap((l) => { try { return loadLayer(site, l.id, { required: false })?.features || []; } catch { return []; } })
+      .filter((f) => typeof f?.properties?.station_of === 'string' && f.properties.osm_id);
+    return mapStations;
+  };
+  const stationOf = (s) => {
+    const p = s?.feature?.properties || {};
+    if (p.osm_id && (p.station_of || p.kind === 'train_station')) return p.osm_id;
+    const names = [s?.name, p.name, p.name_en].filter((n) => typeof n === 'string' && n.trim());
+    return stationsOnMap().find((f) => names.some((n) => featureNames({ station_of: f.properties.station_of, station_of_local: f.properties.station_of_local, station_of_en: f.properties.station_of_en }, n)))?.properties.osm_id || null;
+  };
+  const ends = new Map(want.map((i) => [i, [stationOf(stops[i]), stationOf(stops[i + 1])]]));
+  const ids = [...new Set([...ends.values()].flat().filter(Boolean))];
+  const refs = ids.map((id) => String(id).match(/^osm-([nwr])(\d+)$/i)).filter(Boolean).map((m) => `${{ n: 'node', w: 'way', r: 'relation' }[m[1].toLowerCase()]}(${m[2]});`);
+  if (!refs.length) return 0;
+  let tags = new Map();
+  try {
+    const data = await withCap(8000, () => overpass(`[out:json][timeout:15];\n(${refs.join('')});\nout tags;`, { timeoutS: 15, quick: true }));
+    tags = new Map((data.elements || []).map((el) => [`osm-${String(el.type)[0]}${el.id}`, el.tags || {}]));
+  } catch { return 0; }
+  const https = (u) => (typeof u === 'string' && /^https:\/\/[^\s,]+$/.test(u.trim()) ? u.trim() : null);
+  let n = 0;
+  for (const i of want) {
+    for (const id of ends.get(i)) {
+      const t = tags.get(id);
+      const url = t && (https(t['operator:website']) || https(t.website) || https(t['contact:website']));
+      if (!url) continue;
+      const p = features[i].properties;
+      p.timetable_url = url;
+      p.timetable_source = String(t.operator || new URL(url).hostname.replace(/^www\./, '')).slice(0, 40);
+      n++;
+      break;
+    }
+  }
+  return n;
 }
 
 /** Read each page a sourced duration cites (uw cite's rules) and drop a duration its page does not state: the leg

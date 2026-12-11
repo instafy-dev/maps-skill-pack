@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readJSON, writeJSON, writeGeoJSON, exists, UserError, UsageError, parseLngLat, fmtBytes, representativePoint, geomBBox, round6, haversine } from './util.mjs';
+import { readJSON, writeJSON, writeGeoJSON, exists, UserError, UsageError, parseLngLat, fmtBytes, representativePoint, geomBBox, round6, haversine, foldName as foldLetters } from './util.mjs';
 import { setCacheDir } from './net.mjs';
 import { withSiteLock } from './site-lock.mjs';
 import { stateDirOf, stateInSpace } from './state-dir.mjs';
@@ -244,7 +244,7 @@ export function viewCenter(site) {
 export const SAME_PLACE_M = 150;
 /** The kinds (OpenStreetMap values, or --kind) of a station, a stop or an airport. */
 export const TRANSIT_KIND = /^(station|halt|stop|tram_stop|subway_entrance|platform|stop_position|stop_area|bus_stop|bus_station|ferry_terminal|taxi|aerodrome|terminal|train_station|mrt_station)$/;
-const foldName = (t) => String(t ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const foldName = (t) => foldLetters(t).replace(/\s+/g, ' ').trim();
 /** A pin as the one-place rule sees it: { osm_id, tw_hotel_id, names (folded), coord, transit }. `also`: more names (a
  *  candidate's own OpenStreetMap names, when --name labels it otherwise); `transit`: it is a station or stop (default:
  *  by its kind). */
