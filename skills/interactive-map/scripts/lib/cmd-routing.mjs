@@ -30,10 +30,11 @@ export const helps = {
   conventional rail, hsr legs high-speed lines (either when the other has no path); the card says "km by rail". A leg
   with no connected track near both stops stays an arc ("≈ straight line") and is listed. --modes/--durations: one
   value per leg (stops-1), or a single value used for every leg. Props: id leg-1…, name "A → B", from, to, mode, emoji,
-  duration, duration_min, distance_km, track (true when it follows the track), track_km. A leg with neither a
-  duration nor a link takes one only from what OpenStreetMap holds for its stations (a stop's own station, or the
-  station on the map of the city it is: its operator's site, "operator:website", else its "website", with "operator"
-  as the link's name; one lookup): else uw plan says "check the timetable" with no link, never a page nobody gave it.`,
+  duration, duration_min, distance_km, track (true when it follows the track), track_km. A train leg (train, hsr)
+  with neither a duration nor a link takes one only from what OpenStreetMap holds for its railway stations (a stop's
+  own station, or the station on the map of the city it is: its operator's site, "operator:website", else its
+  "website", the first https address of a tag that holds several, with "operator" as the link's name; one lookup):
+  else uw plan says "check the timetable" with no link, never a page nobody gave it. A bus or ferry leg takes none.`,
 };
 
 // Shown by the engine in the map credits (GeoJSON top-level "attribution"). FOSSGIS asks for a "fix the map" link.
@@ -254,13 +255,15 @@ export async function legs(argv) {
   ]);
 }
 
-/** The site OpenStreetMap tags a leg's stations with, as where to check its times: a leg with neither a duration nor a
- *  link (none given) takes its first station's operator site ("operator:website", else the station's "website" or
- *  "contact:website"; https only), named by its "operator", from one lookup of the stations' tags. A stop that is not
- *  a station stands for the station the map has of it (uw station: "station_of"). Nothing found, or no answer in time:
- *  the leg keeps no link. Mutates the features; → how many were linked. */
+/** The site OpenStreetMap tags a rail leg's stations with, as where to check its times: a train leg (train, hsr, or
+ *  no mode: the plan takes it as a train) with neither a duration nor a link (none given) takes its first station's
+ *  operator site ("operator:website", else the station's "website" or "contact:website"; the first https address of a
+ *  tag that holds several, "a;b"; one that is no address is skipped), named by its "operator", from one lookup of the
+ *  stations' tags. The stations are railway stations: a bus or ferry leg never takes their operator's site. A stop that
+ *  is not a station stands for the station the map has of it (uw station: "station_of"). Nothing found, or no answer in
+ *  time: the leg keeps no link. Mutates the features; → how many were linked. */
 async function stationTimetables(site, stops, features, modes) {
-  const want = features.map((f, i) => (!f.properties.duration_source_url && !f.properties.timetable_url && !['flight', 'walk', 'car', 'taxi', 'bike'].includes(modes[i]) ? i : -1)).filter((i) => i >= 0);
+  const want = features.map((f, i) => (!f.properties.duration && !f.properties.duration_source_url && !f.properties.timetable_url && [null, undefined, 'train', 'hsr'].includes(modes[i]) ? i : -1)).filter((i) => i >= 0);
   if (!want.length) return 0;
   let mapStations = null;
   const stationsOnMap = () => {
@@ -285,21 +288,34 @@ async function stationTimetables(site, stops, features, modes) {
     const data = await withCap(8000, () => overpass(`[out:json][timeout:15];\n(${refs.join('')});\nout tags;`, { timeoutS: 15, quick: true }));
     tags = new Map((data.elements || []).map((el) => [`osm-${String(el.type)[0]}${el.id}`, el.tags || {}]));
   } catch { return 0; }
-  const https = (u) => (typeof u === 'string' && /^https:\/\/[^\s,]+$/.test(u.trim()) ? u.trim() : null);
   let n = 0;
   for (const i of want) {
     for (const id of ends.get(i)) {
       const t = tags.get(id);
-      const url = t && (https(t['operator:website']) || https(t.website) || https(t['contact:website']));
+      const url = t && (siteOf(t['operator:website']) || siteOf(t.website) || siteOf(t['contact:website']));
       if (!url) continue;
       const p = features[i].properties;
-      p.timetable_url = url;
-      p.timetable_source = String(t.operator || new URL(url).hostname.replace(/^www\./, '')).slice(0, 40);
+      p.timetable_url = url.href;
+      p.timetable_source = String((typeof t.operator === 'string' && t.operator.split(';')[0].trim()) || url.hostname.replace(/^www\./, '')).slice(0, 40);
       n++;
       break;
     }
   }
   return n;
+}
+
+/** The first https address of an OpenStreetMap website tag, which may hold several ("https://a.example;https://b.example"):
+ *  a URL, or null when none of its values is one. Pure; exported for the tests. */
+export function siteOf(tag) {
+  for (const v of (typeof tag === 'string' ? tag : '').split(';')) {
+    const s = v.trim();
+    if (!/^https:\/\/\S+$/i.test(s)) continue;
+    try {
+      const u = new URL(s);
+      if (u.protocol === 'https:' && u.hostname && !u.username && !u.password) return u;
+    } catch { /* not an address: the next value, or none */ }
+  }
+  return null;
 }
 
 /** Read each page a sourced duration cites (uw cite's rules) and drop a duration its page does not state: the leg

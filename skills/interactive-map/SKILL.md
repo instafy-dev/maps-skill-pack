@@ -51,11 +51,11 @@ Long commands: `--detach`, then `uw wait` (exit 75: again).
    (quiet, MRT walk, cafés…), lenses (sleep, night, move, morning).
    Write title, ask and notes in the user's language; Swedish: `--lang sv` in step 3.
 2. `uw geocode "<district, city>"` → `lng,lat`. Exit 4: go on without `--center`/`--near`.
-3. `uw new sites/<slug> --title "…" --ask "<ask>" --asked "<places named>" --center <lng,lat> --zoom 13` (`<site>`
-   below), then its card at once, before any lookup (a slow one costs content, never the card), where `uw new` ran:
-   `(cd <site> && instafy preview open --title "<title>" --serve-cmd "uw host . --port {port}" --start --json)`. It
-   picks the port, starts the map (outlives the turn) and posts the card; the card can restart it. Exit 2 names a
-   log: read it, fix, rerun. Never post a URL (not even localhost). Without `instafy`: `uw host <site> --detach`.
+3. `uw new sites/<slug> --title "…" --ask "<ask>" --asked "<places named, not the city>" --center <lng,lat> --zoom 13`
+   (`<site>` below), then its card at once, before any lookup (a slow one costs content, never the card), where `uw new`
+   ran: `(cd <site> && instafy preview open --title "<title>" --serve-cmd "uw host . --port {port}" --start --json)`. It
+   picks the port, starts the map (outlives the turn), posts the card; the card can restart it. Exit 2 names a
+   log: read it, fix, rerun. Never post a URL (even localhost). Without `instafy`: `uw host <site> --detach`.
 4. `uw add-point <site> --layer hotels --query "<name>, <city>" --near <lng,lat> --id <slug>` per option. Keep each
    `Tell the user` line. Address sent later: `--query "延平北路三段 4號" --name "<name>" --kind hotel`.
 5. Places for the 1-2 things asked most, small radius:

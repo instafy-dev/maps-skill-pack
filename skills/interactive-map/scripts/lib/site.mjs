@@ -21,7 +21,7 @@ export function openSite(dir, { requireConfig = true } = {}) {
   if (!dir) throw new UsageError('missing site directory (first argument)');
   const abs = path.resolve(dir);
   if (!exists(abs) || !fs.statSync(abs).isDirectory())
-    throw new UserError(`site directory "${dir}" does not exist. Create one with: uw new ${dir}`);
+    throw new UserError(`site directory "${dir}" does not exist. Create one with: uw new ${dir} --asked "<place>, …"`);
   const cfgPath = path.join(abs, 'map.config.json');
   let config = null;
   if (exists(cfgPath)) {
@@ -29,7 +29,7 @@ export function openSite(dir, { requireConfig = true } = {}) {
       throw new UserError(`map.config.json in "${dir}" is not valid JSON (${e.message}). Fix it, then run: uw validate ${dir}`);
     }
   } else if (requireConfig) {
-    throw new UserError(`"${dir}" has no map.config.json, so it is not a map site. Create one with: uw new ${dir}`);
+    throw new UserError(`"${dir}" has no map.config.json, so it is not a map site. Create one with: uw new ${dir} --asked "<place>, …"`);
   }
   const site = { dir: abs, rel: dir, cfgPath, config };
   setCacheDir(stateInSpace(abs) ? null : stateDirOf(abs));

@@ -459,7 +459,7 @@ export async function host(argv) {
     throw new UserError(`${args._[0]} holds no map (map.config.json) or bound site (bound.json), so uw host would put every file in it on the web. `
       + (maps.length
         ? `${maps.length === 1 ? "The map's own folder" : "The maps' own folders"}: ${maps.slice(0, 3).map(shown).join(', ')}${maps.length > 3 ? ', …' : ''}. Serve ${maps.length === 1 ? 'that one' : 'the one the card is for (the folder uw new made)'}, from its folder: (cd ${dir} && instafy preview open --title "<title>" --serve-cmd "uw host . --port {port}" --start --json), or uw host ${dir} --detach.`
-        : 'There is no map below it: make one with uw new <dir>, then serve that folder.'), 2);
+        : 'There is no map below it: make one with uw new <dir> --asked "<place>, …", then serve that folder.'), 2);
   }
   if (args.detach) {
     if (args.confirm) throw new UserError('--confirm reads answers from this terminal, so it cannot run with --detach');

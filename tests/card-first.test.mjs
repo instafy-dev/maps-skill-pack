@@ -237,7 +237,7 @@ test('the card\'s command, chained after `uw new` from the space\'s folder, serv
 // said `uw new <site>` and nothing said where, so one turn put it under sites/ and the next at the space's top. The
 // steps now name sites/<slug>, and in a space `uw new` refuses a new map right in the space's own folder.
 test('a new map\'s folder goes under sites/, like every page: the steps say so, and uw new in a space refuses its top folder', () => {
-  assert.match(flat('SKILL.md'), /3\. `uw new sites\/<slug> --title "…" --ask "<ask>" --asked "<places named>" --center <lng,lat> --zoom 13` \(`<site>` below\), then its card at once/);
+  assert.match(flat('SKILL.md'), /3\. `uw new sites\/<slug> --title "…" --ask "<ask>" --asked "<places named, not the city>" --center <lng,lat> --zoom 13` \(`<site>` below\), then its card at once/);
   assert.match(flat('reference/itinerary.md'), /`uw new sites\/<slug> --title "<Country> by train" [^`]*` \(its folder under `sites\/`, as every page's, is `<site>` below;/);
   for (const f of ['SKILL.md', 'reference/itinerary.md', 'reference/several-stops.md', 'reference/recipes.md']) assert.doesNotMatch(flat(f), /uw new <site>/, f);
 

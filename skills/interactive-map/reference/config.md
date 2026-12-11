@@ -164,8 +164,8 @@ colours and from the interaction blue: validate warns when a layer colour is wit
 ### Feature properties the engine reads
 
 `id` (unique in the file; scripts write `osm-n123` or a slug), `name`, `name_en`, `emoji`, `color`, `kind`, `area` (the
-district the place's point lies in, as `uw add-point` looks it up around the point: never only its address's; left
-out when that lookup cannot answer), `note`, `description`, `url`/`website` (Website button), `image` (https thumbnail on the card) with `image_credit`
+district the place's point lies in: its address's, replaced when `uw add-point`'s lookup of the areas around the point
+finds it in another), `note`, `description`, `url`/`website` (Website button), `image` (https thumbnail on the card) with `image_credit`
 (author · licence, shown under it) and `image_page`, `opening_hours`,
 `time_from`/`time_to`, `for` (linkedTo / route link), `route` (id of a route layer to walk from this place),
 `duration_min`, `distance_km`, `source` (card footer), `how` (up to 4 `{label, text}`: where the parts of `note`
@@ -482,9 +482,10 @@ is `for`) the `focus`, so one route layer can hold one route per hotel. A `#d=3`
   left near the button column and shrink to their emoji when they would collide. `at` coordinates must come from a script.
 - `asked[]`: `{ "name": "Wawel Castle", "at": "<ISO time>" }`, written by `uw new --asked "<place>, …"` (always given;
   `--asked ""` when the message names none): the places the person's message names by their own name (never an area
-  it names, nor a kind, nor the trip's own city: a name that is one of the map's stops is dropped, by `uw new` against
-  `--expect` and by `uw add-point` and `uw station` once they pin that stop, and said; a stop of that name counts as
-  that place). Names compare with case and accents folded ("Gdansk" is "Gdańsk"). `uw validate` fails while one is
+  it names, nor a kind, nor the map's own city, a trip's or a page's: a name that is one of the map's stops is
+  dropped, by `uw new` against `--expect` and by `uw add-point` and `uw station` once they pin that stop, and said; a
+  stop of that name counts as that place; a list that holds another such name is made again at once, the same
+  `uw new` with `--asked` without it, while the map has nothing on it). Names compare with case and accents folded ("Gdansk" is "Gdańsk"). `uw validate` fails while one is
   neither on the map (a pin of any layer by one of its names: either name holds the other's words, "Wawel Castle" and
   "Wawel Royal Castle") nor in `missing[]`, naming the `uw add-point` to run. In the turn that wrote it, a mark
   `"asked": true` goes only on one of them (`uw add-point` and `uw set` drop it from another place, and say so); a

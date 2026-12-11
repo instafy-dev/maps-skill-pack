@@ -1,5 +1,5 @@
 // `validate`: check a site thoroughly; every message names file + JSON path + a fix.
-import { emptyPlanDays, isPlanSkeletonText, dayPlaceWarnings, dayPlaceLine, isDraft, planDraftAgain, draftAgainLine, seeLayersOf, NOT_CHECKED, counts, daysAsTheyStand, describedDays } from './cmd-plan.mjs';
+import { emptyPlanDays, isPlanSkeletonText, dayPlaceWarnings, dayPlaceLine, isDraft, planDraftAgain, draftAgainLine, seeLayersOf, NOT_CHECKED, counts, daysAsTheyStand, describedDays, describedWhere } from './cmd-plan.mjs';
 import { pathToFileURL } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -156,10 +156,10 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   let daysNow = null;
   const finish = () => report(out, args, dir, errors, warnings, sources, replanned, daysNow);
 
-  if (!exists(dir) || !fs.statSync(dir).isDirectory()) { E(args._[0], '', 'site directory does not exist', `create it: uw new ${args._[0]}`); return finish(); }
+  if (!exists(dir) || !fs.statSync(dir).isDirectory()) { E(args._[0], '', 'site directory does not exist', `create it: uw new ${args._[0]} --asked "<place>, …"`); return finish(); }
   const CFG = 'map.config.json';
   const cfgPath = path.join(dir, CFG);
-  if (!exists(cfgPath)) { E(CFG, '', 'missing', `this is not a map site; create one with: uw new ${args._[0]}`); return finish(); }
+  if (!exists(cfgPath)) { E(CFG, '', 'missing', `this is not a map site; create one with: uw new ${args._[0]} --asked "<place>, …"`); return finish(); }
   let cfg;
   const raw = fs.readFileSync(cfgPath, 'utf8');
   try { cfg = JSON.parse(raw); } catch (e) {
@@ -261,7 +261,7 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   if (typeof styleRef === 'string' && local(styleRef)) {
     const sp = path.join(dir, styleRef);
     if (!inside(styleRef)) E(CFG, '$.basemap.style', 'style path points outside the site', 'keep style.json inside the site');
-    else if (!exists(sp)) E(styleRef, '', 'style file not found', `restore it from the starter (uw new <tmp> and copy style.json) or point basemap.style at a style URL`);
+    else if (!exists(sp)) E(styleRef, '', 'style file not found', `restore it from the starter (uw new <tmp> --asked "" and copy style.json) or point basemap.style at a style URL`);
     else {
       try { style = JSON.parse(fs.readFileSync(sp, 'utf8')); } catch (e) { E(styleRef, '', `invalid JSON: ${e.message}`, 'fix the syntax'); }
       if (style) {
@@ -569,14 +569,13 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
           `or rebuild the days: uw plan ${args._[0]} … --sights sights,food (groups each stop's places by area, each day a loop from the base)`);
       }
       // the places the person described together (uw plan --day: the plan's "together") sit on one day: a day they
-      // described was split over the first day and the last
-      for (const t of describedDays(cfg.plan)) {
+      // described was split over the first day and the last (a place removed since is no part of it)
+      const placeOf = (r) => find({ layer: r.slice(0, r.indexOf(':')), id: r.slice(r.indexOf(':') + 1) });
+      for (const t of describedDays(cfg.plan, (r) => !!placeOf(r))) {
         if (t.on.length <= 1 && !t.off.length) continue;
-        const nameOf = (r) => { const [l, id] = [r.slice(0, r.indexOf(':')), r.slice(r.indexOf(':') + 1)]; const p = find({ layer: l, id })?.properties; return String(p?.name_en || p?.name || id); };
-        const where = [...t.at].map(([r, day]) => `${nameOf(r)} (${day.split(' · ')[0]})`);
-        W(CFG, '$.plan.together', `the places the person described together${t.title ? ` ("${t.title}")` : ''} ${t.on.length > 1 ? `sit on different days: ${where.join(', ')}` : 'are on no day'}`
-          + `${t.off.length ? `${t.on.length > 1 ? '; ' : ': '}on no day: ${t.off.map(nameOf).join(', ')}` : ''}`,
-          `keep them on one day: uw plan ${args._[0]} … again (it keeps the day the person described: --day), or move each item to that day and reword both days' texts`);
+        const nameOf = (r) => { const p = placeOf(r)?.properties; return String(p?.name_en || p?.name || r.slice(r.indexOf(':') + 1)); };
+        W(CFG, '$.plan.together', `the places the person described together${t.title ? ` ("${t.title}")` : ''} ${describedWhere(t, nameOf)}`,
+          `keep them on one day: uw plan ${args._[0]} … again (it keeps the day the person described: --day, on a day to see at their stop that no other described day has), or move each item to that day and reword both days' texts; with no such day, give the stop a night more, or say in the reply which are not on the plan`);
       }
     }
     if (Array.isArray(days)) {

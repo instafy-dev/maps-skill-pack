@@ -3,7 +3,8 @@
 // read as the district its street runs into, and a square as the quarter next to it. A pin's area
 // is the district its own point lies in, from the areas OpenStreetMap maps around that point (one Overpass lookup,
 // `is_in`): the address's district when the point lies in it, else the finest district-like area that holds the
-// point; none when no such area holds it, or when the lookup cannot answer in time (an area left out is no wrong one).
+// point. When no such area is mapped around it, or the lookup cannot answer in time, the pin keeps its address's
+// district (cmd-geocode.mjs): only a district the point is found in replaces it.
 import { overpass, withCap } from './net.mjs';
 import { sameName } from './names.mjs';
 
@@ -21,9 +22,9 @@ export function districtQuery([lng, lat]) {
 }
 
 /** The district among the areas a point lies in (`areas`: Overpass elements with their tags): the one the address
- *  names (`address`: its district's names, local and English) when the point lies in it, else the finest (a place
- *  part of a town by its kind, else the deepest administrative level). → { name, local } or null (none holds it).
- *  Pure; exported for the tests. */
+ *  names (`address`: its district's names, local and English) when the point lies in it (`same`: true), else the
+ *  finest (a place part of a town by its kind, else the deepest administrative level). → { name, local, same } or null
+ *  (none holds it). Pure; exported for the tests. */
 export function pickDistrict(areas, address = []) {
   const list = (Array.isArray(areas) ? areas : []).map((a) => a?.tags || {}).filter((t) => typeof t.name === 'string' && t.name.trim()
     && (PLACE_RANK[t.place] != null || (t.boundary === 'administrative' && ADMIN.test(String(t.admin_level ?? '')))));
@@ -32,11 +33,11 @@ export function pickDistrict(areas, address = []) {
   const named = list.find((t) => said.some((n) => sameName(n, t.name) || sameName(n, t['name:en'])));
   const rank = (t) => (PLACE_RANK[t.place] != null ? 20 + PLACE_RANK[t.place] : Number(t.admin_level));
   const t = named || [...list].sort((a, b) => rank(b) - rank(a))[0];
-  return { name: String(t['name:en'] || t.name).trim(), local: String(t.name).trim() };
+  return { name: String(t['name:en'] || t.name).trim(), local: String(t.name).trim(), same: !!named };
 }
 
-/** The district a candidate's point lies in (its "district"/"district_en": the address's): { name, local } when an
- *  area holds it, null when none does, undefined when the lookup could not answer (busy, down, or out of time). */
+/** The district a candidate's point lies in (its "district"/"district_en": the address's): { name, local, same } when
+ *  an area holds it, null when none does, undefined when the lookup could not answer (busy, down, or out of time). */
 export async function districtAt(c, { capMs = DISTRICT_LOOKUP_MS } = {}) {
   if (!Array.isArray(c?.coord) || c.coord.length < 2) return undefined;
   try {

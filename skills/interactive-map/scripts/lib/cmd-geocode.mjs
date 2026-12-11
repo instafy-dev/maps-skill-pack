@@ -513,7 +513,7 @@ export async function geocode(argv) {
   const twArea = !!(near ? adapterFor('lodging-register', near) : adapterNamedIn('lodging-register', q));
   if (source === 'registry' && !twArea) throw new UsageError('--source registry: no lodging register covers this area (uw adapter list --at <lng,lat>); pass a --near inside one');
   let cands = [], searchErr = null;
-  const goOn = (e) => { if (isSkip(e)) e.line = `skipped: ${e.message}. The place search is unavailable (not "no such place"). Go on without it: \`uw new <site>\` without --center, add the places (add-point; a lodging register answers where one covers the area), then \`uw fit <site>\` frames them. Never stop at the centre step.`; return e; };
+  const goOn = (e) => { if (isSkip(e)) e.line = `skipped: ${e.message}. The place search is unavailable (not "no such place"). Go on without it: \`uw new <site> --asked …\` without --center, add the places (add-point; a lodging register answers where one covers the area), then \`uw fit <site>\` frames them. Never stop at the centre step.`; return e; };
   if (source !== 'registry') {
     try { cands = await geocodeSearch(q, { near, limit: args.limit ?? 5, lang: args.lang }); }
     catch (e) {
@@ -1153,15 +1153,16 @@ async function addPointRun(argv, ctx) {
     if (addrHit && !args.kind && !extra?.kind) warnings.push(`matched an address: pass --kind (e.g. --kind hotel) so the card says what ${name} is`);
     if (chosen.address) props.address = chosen.address;
     if (chosen.address_en) props.address_en = chosen.address_en;
-    // its area is the district its point lies in, never only its address's (a cathedral inside a castle read as the
-    // district its street runs into): one lookup of the areas around its point, kept short; none found, or no answer
-    // in time, leaves the area out. A place that is itself an area keeps its address's
+    // its area is the district its point lies in, not only its address's (a cathedral inside a castle read as the
+    // district its street runs into): one lookup of the areas around its point, kept short, replaces the address's
+    // district when it finds the point in another. No district-like area mapped around the point, or no answer in time
+    // (a handoff step, late in the turn, a busy lookup), keeps the address's, as before: an area line is never lost to
+    // a lookup that found nothing. A place that is itself an area keeps its address's
     if ((chosen.district_en || chosen.district) && !extra.area) {
       const areaKind = /^(place=(city|town|village|hamlet|suburb|quarter|neighbourhood|borough|city_district|city_block|municipality|county|state|province|region|island)|boundary=)/.test(chosen.type || '');
       const late = ctx.turn?.turnLeftS != null && ctx.turn.turnLeftS < REPLY_WITHIN_S;
-      const lies = areaKind ? { name: chosen.district_en || chosen.district } : late || handoffStep() ? undefined : await districtAt(chosen);
-      if (lies?.name) props.area = lies.name;
-      else if (lies === undefined && !areaKind) out.log(`(its district was not looked up in time: the pin has no area line)`);
+      const lies = areaKind || late || handoffStep() ? null : await districtAt(chosen);
+      props.area = (lies && !lies.same && lies.name) || chosen.district_en || chosen.district;
     }
     if (args.note) props.note = args.note;
     if (chosen.osm_id) props.osm_id = chosen.osm_id;

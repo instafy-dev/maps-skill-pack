@@ -7,8 +7,11 @@ All notable changes to this pack. Versions follow [semantic versioning](https://
 
 - **`uw new` always takes `--asked`.** A trip's map was made with no list of the places its message named, so the
   castle it named had no mark. `uw new` now refuses to run without `--asked "<place>, …"` (`--asked ""` when the
-  message names none), so the turn decides what the message names; SKILL.md step 3, the trip guide and recipe 0 give
-  it.
+  message names none), so the turn decides what the message names; SKILL.md step 3 (`--asked "<places named, not the
+  city>"`), the trip guide, recipe 0 and every example and hint that makes a map give it. With names on the list,
+  `uw new` says at once that each is a place to see or stay at by its own name, never the map's own city, an area or a
+  kind, and that a list holding one is made again right away, the same `uw new` without it (a map with nothing on it
+  yet is made again as it is asked): a page of places has no stops to drop its city by.
 - **A trip's own city is never a place the person named.** A map kept its city as a place the person named; its check
   never took the stop of that name for it (the city's name is also the name of where the candidates are), and the turn
   pinned the city as a sight to pass it. A name of `--asked` that is one of the `--expect` stops is now dropped by
@@ -23,7 +26,9 @@ All notable changes to this pack. Versions follow [semantic versioning](https://
   <id>"` (once per day) keeps those places on one day, the stop's first full day free of another, whatever their
   areas, its text starting with their words; the plan keeps them (`"together"`), so the same command run again keeps
   that day (`--day ""` takes it off), the day-places check leaves its places alone, and `uw validate` warns while they
-  sit on different days.
+  sit on different days, or on none. At a later stop a described day, and the stop's other places, take only its days
+  to see: the day it is reached after a short ride, never the travel day of a long one; with no day left they are on
+  no day, and `uw plan` says which and what to do (a night more, or the reply says so).
 - **`uw validate` ends with the plan's days as they stand.** A reply called the castle "not checked" after its pin
   had been given its page, and left out the cathedral the plan had on its first day. Pass or fail, `uw validate` now
   prints the days as the plan stands, each place with its source or "(not checked)" ("Days for the reply, as the plan
@@ -36,12 +41,12 @@ All notable changes to this pack. Versions follow [semantic versioning](https://
   English name only from that same object: an OpenStreetMap pick by its own id, a register's pick by the
   OpenStreetMap lodging of its very name; the id is made from it, else from the pick's own key. Its output says the
   picks are the nearest, not judged good (with search on, a page of places asked for as good searches once for what
-  makes them so), and names a pick tagged five stars or more.
+  makes them so), and names a pick tagged five stars or more; `uw new` says the same to a page of places.
 - **A pin's area is the district its point lies in.** A cathedral inside a castle read as the district its street runs
   into, and a square as the quarter next to it. `uw add-point` looks up the districts around a place's point (one
-  Overpass `is_in` lookup, at most 6 s; lib/district.mjs): the address's district when the point lies in it, else the
-  finest district-like area that holds the point; none found, or no answer in time, leaves the area out, never the
-  address's.
+  Overpass `is_in` lookup, at most 6 s; lib/district.mjs) and replaces the address's district only when the point lies
+  in another (the finest district-like area that holds it). With no such area mapped around the point, or no answer in
+  time (a handoff step, late in the turn, a busy lookup), the pin keeps its address's district, as before.
 - **A ride with no timetable is a range, and keeps the next city's day when it leaves the afternoon free.** A
   two-city trip gave the second city's first day to a ride estimated at one pace for every line ("about 3.5 h", the
   timetable's ride is about 2 h). A leg with no sourced time is now an estimate given as a range from its rail
@@ -50,9 +55,11 @@ All notable changes to this pack. Versions follow [semantic versioning](https://
   leaves the afternoon free (plan-checks.json `leave_at` and `arrival_ride_max_min`: 10:00 and 3.5 h, by its sourced
   time or the slow end of its estimate); that leg says "leave by mid-morning, arrive around 13:30". The plan's lines
   say an estimated ride as one ("a ride of about 2–3.5 h, an estimate").
-- **A leg links a timetable only from what the lookup holds.** `uw legs` links a leg with neither a duration nor a link
-  only to its stations' operator site as OpenStreetMap tags it (`operator:website`, else `website`, named by
-  `operator`; one lookup), else the plan says "check the timetable" with no link.
+- **A leg links a timetable only from what the lookup holds.** `uw legs` links a train leg with neither a duration nor
+  a link only to its railway stations' operator site as OpenStreetMap tags it (`operator:website`, else `website`,
+  named by `operator`; one lookup; of a tag that holds several addresses, its first https one), else the plan says
+  "check the timetable" with no link. A bus or ferry leg never takes a railway operator's site, a leg with a duration
+  keeps the page it came from, and a tag that is no address is skipped: the legs are written whatever the tags hold.
 - **Each base line gives its station's distance.** A two-city map whose stops are the cities, with their stations on
   the map, gave the walk to the centre and nothing of the station. Each base line now names the station and how far it
   is ("· 2.6 km from Bordeaux-Saint-Jean: taxi or local bus"; under 1.5 km, "about N min walk to …").

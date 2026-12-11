@@ -74,7 +74,9 @@ No `--sights` yet: the places to see come in Phase B, each cited (`uw cite`) bef
 --sights`; planned with `--sights` before any is pinned, every day is short and the plan is refused. Once places to
 see are pinned, the plan takes them with or without `--sights`: never plan again without them to get past a refusal.
 A day the message describes ("a day around the old town of <Stop>") is one day: `--day "<their words>: <id>,<id>"`
-keeps its places on it, its text in their words, also when the plan runs again.
+keeps its places on it, its text in their words, also when the plan runs again. It takes one of that stop's days to
+see, never the day of a long ride there; with none left, the plan says which places are on no day, and so does the
+reply (or give the stop a night more).
 
 **6. Reconcile, then preview.** `uw validate <site> --signal`. It checks the map against the route ("expect"):
 `asked for but not on the map: <Stop> (2 nights)` or `on the map but in no day of the plan` is an error. Place the
