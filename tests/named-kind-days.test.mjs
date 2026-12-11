@@ -172,7 +172,7 @@ const plan = (site, { force = false, clock = null } = {}) => uw(['plan', site, '
 // ---------------------------------------------------------------------------
 test('the trip guide marks only a place whose own name the message says; an area it names is a day\'s theme', () => {
   const md = flat('reference/itinerary.md');
-  assert.match(md, /3\. \*\*The places the message names\*\*, pinned first, each with `"asked":true` \(Phase B step 1\): only one whose own name the message says, never one you chose for an area it names\. Such an area \("a day around the old town"\) is a day's theme: that day's places come from it \(step 4\), unmarked; a day it describes is one day: `uw plan … --day "<their words>: <id>,<id>"`\. 4\. \*\*Places by area\*\*/);
+  assert.match(md, /3\. \*\*The places the message names\*\*, pinned first, each with `"asked":true` \(Phase B step 1\): only one whose own name the message says, never one you chose for an area it names\. Such an area \("a day around the old town"\) is a day's theme: that day's places come from it \(step 4\), unmarked; a day it describes is one day: `uw plan … --day "<their words>: <id>,<id>"`, [^#]*?\. 4\. \*\*Places by area\*\*/);
   assert.doesNotMatch(md, /each with `"asked":true` \(Phase B step 1\); only those\./);
   // the config reference says what the mark is for in the same words
   assert.match(flat('reference/config.md'), /Only a place whose own name the message says is one: never one chosen for an area it names \(that area is a day's theme, its places unmarked\)\./);

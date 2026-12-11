@@ -3,6 +3,38 @@
 All notable changes to this pack. Versions follow [semantic versioning](https://semver.org/); the release tag is
 `v<version>` and `skills/interactive-map/.instafy-pack.json` carries the same version.
 
+## 0.1.43 (2026-12-11)
+
+- **The days a person describes come in the order given.** "Day 1 the old town, day 2 the museums, day 3 the beach"
+  gave the first day the beach: `uw plan --day` filled a trip's first day last. It chooses the same days as before and
+  now gives them out by date, in the order given. Words that start with "day N" take the plan's day N, as `uw set …
+  plan:day<N>` counts them, also when the plan runs again or the trip moves. A number the plan does not have, one given
+  twice, or a travel day's is said (JSON `not_day`), and that day goes with the others. On a trip that comes back to a
+  city, a described day was split over both visits; it now stays whole, on the first visit with a day free. The city's
+  last visit now takes all of its places still left: it took only its share, and one stayed on no day beside a day of
+  two.
+- **A day described before is no longer dropped without a word.** A `--day` replaces all the days given before, and a
+  turn that gave only the day the person added lost the one they had described first. A day not given again is now
+  named, with the `--day` that keeps it (JSON `no_longer_described`). A refusal of a described day short of places says
+  that the place added for it goes in its `--day` too: the same command run again was refused again.
+- **A guessed ride gives no hour.** A mountain line that takes most of a day read "about 1.5–2.5 h by train … leave by
+  mid-morning, arrive around 12:45". Only a leg with a given time (a timetable's or the person's) now says when it
+  arrives. A guessed ride keeps its range and its places, and "Days to see at each stop" names each day that counts
+  only if the ride is as short as estimated, for the reply to say with the timetable to check first (JSON
+  `on_an_estimate`).
+- **A timetable's "2-3 h" reads 2h–3h.** `uw legs --durations "2-3h"` gave "2 min–3h". A first number with no unit is in
+  hours too when the second is, while the range stays in order ("45-1h" stays 45 min–1h).
+- **A pin's district costs one short wait, not one a pin.** While the main map-data server hung, each pin waited 6 s
+  for the small line under its name, and a server that refused that lookup was closed to `uw stay` for ten minutes. A
+  server now gets 3 s, then the next one is asked; one that hangs, is busy or refuses is not asked for districts again
+  that turn, and no other command is held back.
+- **A pin's area stays one the person can read.** "Xinyi District" became "西村里", the finest area around the point by
+  its local name. The address's own district now counts at any administrative level from 6 to 11 when it holds the
+  point (the finest area stays one at 9 to 11), and an English name is never replaced by one in another script.
+- **The days to copy into the reply list every item.** They left out a workshop written on its day with only its link,
+  and a pin in a layer the plan does not name. Each day now lists all but its base line and its rides.
+- **The example in `uw help` that makes a map runs as printed.** It gives `--asked ""`.
+
 ## 0.1.42 (2026-12-11)
 
 - **`uw new` always takes `--asked`.** A trip's map was made with no list of the places its message named, so the

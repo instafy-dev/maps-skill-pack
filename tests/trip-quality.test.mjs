@@ -176,6 +176,14 @@ test('legs keep a sourced range as a range', () => {
   assert.equal(leg.duration, '2h05–3h10');
   assert.equal(leg.duration_min, 125);
   assert.equal(leg.duration_max_min, 190);
+  // a range as timetables write it ("2-3 h"): both ends in hours, never "2 min–3h"; one from minutes to an hour stays so
+  for (const [given, said, min, max] of [['2-3 h', '2h–3h', 120, 180], ['1-1.5h', '1h–1h30', 60, 90], ['45-1h', '45 min–1h', 45, 60], ['50-70 min', '50 min–1h10', 50, 70]]) {
+    const again = spawnSync(process.execPath, [UW, 'legs', dir, '--layer', 'trip', '--stops', 'stations:taitung,stations:kaohsiung', '--modes', 'train',
+      '--durations', given, '--source', 'Wikivoyage', '--no-source-check', '--force', '--json'], { encoding: 'utf8' });
+    assert.equal(again.status, 0, again.stderr);
+    const l = JSON.parse(again.stdout).legs[0];
+    assert.deepEqual([l.duration, l.duration_min, l.duration_max_min], [said, min, max], given);
+  }
 });
 
 test('a cluster lane is split into its stops; a city with no researched sights is called out (finish-taiwan-big)', async () => {

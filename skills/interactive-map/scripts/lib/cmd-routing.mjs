@@ -213,6 +213,8 @@ export async function legs(argv) {
     if (durs[i]) {
       // a source that gives a range ("2 to 3 h") keeps it: "2h–3h", never a midpoint
       const parts = String(durs[i]).split(/\s*[–—-]\s*/);
+      // "2-3 h", as timetables write it, is in hours at both ends (it read "2 min–3h") while the range stays in order
+      if (parts.length === 2 && /^\d+(\.\d+)?$/.test(parts[0]) && /h/i.test(parts[1]) && Number(parts[0]) * 60 <= (parseDuration(parts[1]) ?? -1)) parts[0] += 'h';
       let mins = null, maxMins = null;
       if (parts.length === 2) { mins = parseDuration(parts[0]); maxMins = parseDuration(parts[1]); if (mins == null || maxMins == null || maxMins < mins) mins = null; }
       else mins = parseDuration(durs[i]);

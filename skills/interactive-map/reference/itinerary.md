@@ -60,20 +60,20 @@ instead of steps 2-5:
 3. **The places the message names**, pinned first, each with `"asked":true` (Phase B step 1): only one whose own
    name the message says, never one you chose for an area it names. Such an area ("a day around the old town") is a
    day's theme: that day's places come from it (step 4), unmarked; a day it describes is one day: `uw plan …
-   --day "<their words>: <id>,<id>"`.
+   --day "<their words>: <id>,<id>"`, the days in the person's order, the words starting with "day N" when they say
+   which ("the first day", "on Friday").
 4. **Places by area**, before the plan: per day an area worth the day (a neighbourhood, a district a ride away, a day
    trip), 2-3 sourced places in it (Phase B step 1, with `"stop":"<slug>"`). Never put a place on a day because a list
    had room. Every full day gets its places before the plan: `uw plan` refuses one with fewer than two.
 5. **Plan**: `uw plan <site> --stops stops --ids <slug> --nights N --start <date> --stays stays --sights sights,food,daytrips`.
    Every day is a loop from the base: a stop's places are grouped by area (the closest share a day, in walking
    order, the area nearest the base first; every day, the arrival day too, gets a place before any gets a second).
-   Never "<city> → <city>": a stop named twice in a row is one stay. The reply ("Reply", at the end): the stay with
-   its dates as `uw plan` prints them and the days as `uw validate` does, the `Assumed:` line (the dates too, when the
-   person gave none), where to stay and why.
+   The reply ("Reply", at the end): the stay with its dates as `uw plan` prints them and the days as `uw validate`
+   does, the `Assumed:` line (the dates too, when the person gave none), where to stay and why.
 
 **Days that hang together.** `uw plan` and `uw validate` warn when a day has a place far from its other places, or
 nearer another day's ("day places: …"). Move it to the day named, in the items and both days' texts, or rebuild with
-`uw plan …` again (it groups by area). A day trip far out of town is judged on its own.
+`uw plan …` again. A day trip far out of town is judged on its own.
 
 ## Phase B: make it worth following (one step at a time, while the turn clock shows more than ~3 min left)
 
@@ -247,10 +247,10 @@ done.
    does (it names the station's distance whatever the stay was found near). A stay tagged five stars is named so
    when the `Assumed:` line says mid-range ("Hotel Z, a 5-star hotel"); nothing judged a stay good unless a page
    you cited says so.
-4. Trains: what is sourced (durations with their timetable) and what is an estimate: said as one, with the range
-   the plan gives ("about 2–3.5 h by train, an estimate"), never as a time ("the 3.5-hour travel day"); a ride that
-   leaves the afternoon free says when it arrives ("leave by mid-morning, arrive around 13:30"). "Check the
-   timetable", linked only where the leg links one (its card's "Timetable ↗").
+4. Trains: what is sourced (durations with their timetable, the hour of arrival where the leg gives one) and what is
+   an estimate: said as one, with the range the plan gives ("about 2–3.5 h by train, an estimate"), never as a time;
+   a day that counts only on one is said so, with the timetable to check first. "Check the timetable", linked only
+   where the leg links one (its card's "Timetable ↗").
 5. Each day as `uw validate` printed it last ("Days for the reply, as the plan stands now": copy them; no place it
    does not name; one not checked is said so, a checked one may name its source),
    with highlights or warnings worth acting on (a closure, a pass to buy) only from the pages you opened. When the

@@ -4,18 +4,22 @@
 // own city as a place the person named, its check never took the stop of that name for it, and an English name without
 // the city's accent failed the compare. A slow lookup was started again under its id while the first ran. A hotel pin
 // carried another hotel's English name and an id made from it, a cathedral pin the district of its address's street,
-// and a two-city trip gave the second city's first day to an estimated ride of one pace for every line. Now:
+// and a two-city trip gave the second city's first day to an estimated ride of one pace for every line. Then the days
+// the person described came on other dates than they gave them in, a ride guessed from its distance got an arrival
+// hour, and each pin's district cost seconds while a map-data server hung. Now:
 //  - uw new always takes --asked (--asked "" when the message names none); a name that is one of the trip's stops is
 //    dropped from it, and said; names compare with case and accents folded everywhere; a stop of that name counts as
 //    that place, and pinning the stop drops it;
-//  - uw plan --day keeps on one day the places the person described together, its text in their words; uw validate
-//    warns while they sit on different days, and ends, pass or fail, with the plan's days as they stand;
+//  - uw plan --day keeps on one day the places the person described together, its text in their words, the days in the
+//    order given, or on the day their words start with ("day 2 …"), a number it cannot give said; uw validate warns
+//    while they sit on different days, and ends, pass or fail, with the plan's days as they stand, every item on them;
 //  - a second uw add-point for an id still being looked up is refused at once;
 //  - a stay's English name, and the id made from it, come only from its own object;
-//  - a pin's area is the district its point lies in;
+//  - a pin's area is the district its point lies in, never in another script than its English name; a server that hangs
+//    or refuses that lookup is not asked for it again, and holds back no other command;
 //  - a ride with no timetable is an estimate given as a range from the rail distance; one that leaves the afternoon free
-//    keeps the next city's day and says when it arrives; a leg links a timetable only from its stations' tags; each
-//    base line gives its station's distance.
+//    keeps the next city's day, with no hour of arrival, and the plan says that day rests on a guess; a leg links a
+//    timetable only from its stations' tags; each base line gives its station's distance.
 // Offline: the place search, Overpass and the walking router are a local mock in this file; every cache is off (no
 // page is read).
 // Run: node --test tests/named-days-and-pins.test.mjs
@@ -35,7 +39,7 @@ const UW = path.join(SKILL, 'scripts', 'uw.mjs');
 const lib = (name) => import(pathToFileURL(path.join(SKILL, 'scripts', 'lib', name)).href);
 const { haversine, foldName, slugify } = await lib('util.mjs');
 const { sameName, sameNamed } = await lib('names.mjs');
-const { daysAsTheyStand, buildPlan, legEstimate, describedDays, describedWhere, stopDaysReport } = await lib('cmd-plan.mjs');
+const { daysAsTheyStand, buildPlan, legEstimate, describedDays, describedWhere, dayNotTheirs, stopDaysReport } = await lib('cmd-plan.mjs');
 const { pickDistrict } = await lib('district.mjs');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uw-named-days-'));
 
@@ -53,6 +57,7 @@ const SIGHTS = [
   { id: 'wenceslas-square', name: 'Wenceslas Square', at: [14.42702, 50.08115], page: 'https://en.wikipedia.org/wiki/Wenceslas_Square' },
 ];
 const GDANSK = [18.646638, 54.352025];
+const SHINJUKU = [139.704712, 35.694087], OKUBO = [139.700272, 35.700613];
 const SALZBURG = [13.044, 47.7995];
 const BORDEAUX = [-0.580036, 44.841225], BORDEAUX_STATION = [-0.55565, 44.825523], BORDEAUX_STAY = [-0.579648, 44.841957];
 const TOULOUSE = [1.444243, 43.604464], TOULOUSE_STATION = [1.45421, 43.611431], TOULOUSE_STAY = [1.444014, 43.603531];
@@ -77,6 +82,10 @@ function answer(q, en, tags) {
     'Old Town Square, Prague': [feat([14.420971, 50.087445], ['R', 2362716, 'place', 'square'], en ? 'Old Town Square' : 'Staroměstské náměstí', inPrague(en, 'Josefov'))],
     'Charles Bridge, Prague': [feat([14.413757, 50.086153], ['W', 93480389, 'highway', 'pedestrian'], en ? 'Charles Bridge' : 'Karlův most', inPrague(en, en ? 'Old Town' : 'Staré Město'))],
     'Long Market, Gdańsk': [feat([18.653, 54.3485], ['W', 4400001, 'place', 'square'], en ? 'Long Market' : 'Długi Targ', { city: 'Gdańsk', country: en ? 'Poland' : 'Polska', countrycode: 'PL' })],
+    // a lane in a ward mapped at level 7, its blocks by their local names only; and a street its address files under a
+    // district no area around its point is named for
+    'Golden Gai, Tokyo': [feat(SHINJUKU, ['W', 4400003, 'tourism', 'attraction'], en ? 'Golden Gai' : 'ゴールデン街', { city: en ? 'Tokyo' : '東京都', district: en ? 'Shinjuku' : '新宿区', country: en ? 'Japan' : '日本', countrycode: 'JP' })],
+    'Okubo Street, Tokyo': [feat(OKUBO, ['W', 4400004, 'tourism', 'attraction'], en ? 'Okubo Street' : '大久保通り', { city: en ? 'Tokyo' : '東京都', district: en ? 'Okubo' : '大久保', country: en ? 'Japan' : '日本', countrycode: 'JP' })],
     // a museum whose point no district-like area is mapped around (only the city's)
     'National Museum, Prague': [feat([14.43125, 50.07913], ['W', 4400002, 'tourism', 'museum'], en ? 'National Museum' : 'Národní muzeum', inPrague(en, en ? 'New Town' : 'Nové Město'))],
   }[q] || [];
@@ -90,6 +99,9 @@ function areasAt(lat, lon) {
   if (near([14.420971, 50.087445])) return [city, one, { tags: { name: 'Staré Město', 'name:en': 'Old Town', boundary: 'administrative', admin_level: '10', place: 'quarter' } }];
   if (near([14.413757, 50.086153])) return [city, one, { tags: { name: 'Staré Město', boundary: 'administrative', admin_level: '10', place: 'quarter' } }];
   if (near([14.43125, 50.07913])) return [city];
+  const ward = { tags: { name: '新宿区', 'name:en': 'Shinjuku', boundary: 'administrative', admin_level: '7' } };
+  if (near(SHINJUKU)) return [ward, { tags: { name: '歌舞伎町', boundary: 'administrative', admin_level: '9' } }, { tags: { name: '歌舞伎町一丁目', boundary: 'administrative', admin_level: '10' } }];
+  if (near(OKUBO)) return [ward, { tags: { name: '百人町一丁目', boundary: 'administrative', admin_level: '10' } }];
   return [];
 }
 // the stations' tags OpenStreetMap keeps (an Overpass lookup by id): the first one's operator and its site
@@ -102,6 +114,9 @@ const REVERSE_HOTELS = [
   { type: 'W', id: 64205015, c: [13.0449, 47.7996], name: 'Hotel Goldgasse' },
   { type: 'N', id: 268243716, c: [13.0453, 47.7999], name: 'Hotel am Dom' },
 ];
+// how often each Overpass server was asked, by its path
+const asked = new Map();
+const askedOf = (p) => asked.get(p) || 0;
 let mock;
 before(async () => {
   heldSeen = new Promise((r) => { askedHeld = r; });
@@ -109,8 +124,11 @@ before(async () => {
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     res.setHeader('content-type', 'application/json');
-    // Overpass busy
+    asked.set(u.pathname, askedOf(u.pathname) + 1);
+    // Overpass busy, asking everyone to slow down, or never answering
     if (u.pathname.startsWith('/busy/')) { req.on('data', () => {}); req.on('end', () => { res.statusCode = 504; res.end('<html>504 Gateway Timeout</html>'); }); return; }
+    if (u.pathname.startsWith('/refuse/')) { req.on('data', () => {}); req.on('end', () => { res.statusCode = 429; res.end('too many requests'); }); return; }
+    if (u.pathname.startsWith('/hang/')) { req.on('data', () => {}); return; }
     if (u.pathname === '/api/' || u.pathname === '/api') {
       const q = u.searchParams.get('q') || '';
       const send = () => res.end(JSON.stringify({ type: 'FeatureCollection', features: answer(q, u.searchParams.get('lang') === 'en', u.searchParams.getAll('osm_tag')) }));
@@ -137,7 +155,12 @@ before(async () => {
         const q = decodeURIComponent(body.replace(/^data=/, '').replace(/\+/g, ' ')) + decodeURIComponent(u.searchParams.get('data') || '');
         const at = q.match(/is_in\((-?[\d.]+),(-?[\d.]+)\)/);
         let elements = [];
-        if (at) elements = areasAt(Number(at[1]), Number(at[2])).map((a, i) => ({ type: 'area', id: 3600000000 + i, ...a }));
+        // a server that refuses the areas around a point, and answers the rest
+        if (at && u.pathname.startsWith('/limited/')) { res.statusCode = 429; res.end('too many requests'); return; }
+        // (only the areas the query asks for: a part of a town by its kind, or an administrative level it names)
+        const levels = new RegExp(q.match(/"admin_level"~"([^"]+)"/)?.[1] || '^$');
+        if (at) elements = areasAt(Number(at[1]), Number(at[2])).filter((a) => a.tags.place || levels.test(a.tags.admin_level)).map((a, i) => ({ type: 'area', id: 3600000000 + i, ...a }));
+        else if (u.pathname.startsWith('/limited/') && /"tourism"~/.test(q)) elements = ['One', 'Two', 'Three'].map((n, i) => ({ type: 'node', id: 4500001 + i, lon: PRAGUE[0] + 0.0004 * i, lat: PRAGUE[1], tags: { tourism: 'hotel', name: `Hotel ${n}` } }));
         else for (const m of q.matchAll(/\b(node|way|relation)\((\d+)\)/g)) {
           const tags = m[2] === '7000001' ? SOME_STATION : OSM_TAGS[`${m[1]}/${m[2]}`];
           if (tags) elements.push({ type: m[1], id: Number(m[2]), tags });
@@ -267,6 +290,12 @@ test('the castle the message names is marked, the day it describes is one day in
   assert.match(v.json.days_for_the_reply, /Thu 26 Nov · Prague: [^|]*Prague Castle \(hrad\.cz\)/);
   assert.match(v.json.days_for_the_reply, /National Theatre \(not checked\)/);
   for (const d of days) for (const it of d.items.filter((x) => x.ref?.layer === 'sights')) assert.ok(v.json.days_for_the_reply.includes(it.text), it.text);
+  // (an item written with only its link, and one that is only a pin, as the page shows them)
+  const extra = cfgOf(site), before = structuredClone(extra);
+  extra.plan.days[2].items.push({ text: 'The puppet workshop', url: 'https://www.puppets.example/visit' }, { ref: { layer: 'stays', id: 'aria' } });
+  writeCfg(site, extra);
+  assert.match((await uw(['validate', site, '--json'])).json.days_for_the_reply, /Fri 27 Nov · Prague: [^|]+, The puppet workshop \(puppets\.example\), Aria \(not checked\)$/);
+  writeCfg(site, before);
   const text = await uw(['validate', site, '--signal']);
   const lines = text.out.trim().split('\n');
   const at = lines.findIndex((l) => l.startsWith('Days for the reply, as the plan stands now'));
@@ -305,6 +334,31 @@ test('the castle the message names is marked, the day it describes is one day in
   for (const d of gone.plan.days) d.items = d.items.filter((it) => it.ref?.id !== 'charles-bridge');
   writeCfg(site, gone);
   assert.deepEqual((await uw(['validate', site, '--json'])).json.warnings.filter((x) => x.path === '$.plan.together'), []);
+});
+
+test('the days to copy into the reply list every item of a day but its base and its rides: written with no pin, or in a layer the plan\'s "sights" does not name', () => {
+  const day = (title, ...items) => ({ title, text: '', items });
+  const see = (id, layer = 'sights') => ({ text: `Place ${id}`, ref: { layer, id }, url: `https://place-${id}.example/`, source: `Place ${id} site` });
+  const base = { text: 'Base: Hotel · 2 min walk to the centre', ref: { layer: 'stays', id: 'h' }, url: 'https://www.openstreetmap.org/node/1', source: 'OpenStreetMap' };
+  const leg = { text: '🚆 Aville → Bville · 1h25 (Timetable)', ref: { layer: 'trip', id: 'leg-1' }, url: 'https://rail.example/', source: 'Timetable' };
+  const days = [
+    day('Fri 7 May · Aville', base, see('1'), { text: 'The tile workshop', url: 'https://www.tiles.example/visit' }, see('r', 'restaurants')),
+    // only what was written by hand: a link, or nothing to check it by
+    day('Sat 8 May · Aville', { text: 'The tile workshop', url: 'https://www.tiles.example/visit', source: 'Tile workshop' }, { text: 'Lunch by the river' }),
+    // a ride is none of them, pinned as a leg or written with no pin; a walk between two places is
+    day('Sun 9 May · Aville → Bville', leg, { text: '🚌 Bville → the beach · 20 min' }, base, see('2')),
+    day('Mon 10 May · Bville → Cville', { text: '🚆 Bville → Cville · times: check the timetable' }, base),
+    day('Tue 11 May · Cville', base, { text: 'Walk: the bridge → the old port', url: 'https://walks.example/port' }),
+    day('Wed 12 May · Cville', base, {}, null),
+    { ...day('Thu 13 May · Cville: depart'), depart: true },
+  ];
+  const said = ['Fri 7 May · Aville: Place 1 (Place 1 site), The tile workshop (tiles.example), Place r (Place r site)', 'Sat 8 May · Aville: The tile workshop (Tile workshop), Lunch by the river (not checked)',
+    'Sun 9 May · Aville → Bville: Place 2 (Place 2 site)', 'Mon 10 May · Bville → Cville: travel day', 'Tue 11 May · Cville: Walk: the bridge → the old port (walks.example)', 'Wed 12 May · Cville: nothing to see yet', 'Thu 13 May · Cville: depart'].join(' | ');
+  assert.equal(daysAsTheyStand({ sights: ['sights'], days }), said);
+  assert.equal(daysAsTheyStand({ days }), said, 'a plan that names no layers of places to see');
+  // an item that is only a pin: by the pin's name, as the page shows it
+  assert.equal(daysAsTheyStand({ days: [day('Fri 7 May · Aville', base, { ref: { layer: 'food', id: 'cafe' } }, { ref: 'food:cafe' }, { ref: { layer: 'food', id: 'gone' } })] }, (r) => (r.id === 'cafe' ? 'Corner Café' : undefined)),
+    'Fri 7 May · Aville: Corner Café (not checked), Corner Café (not checked)');
 });
 
 test('where the places of a day the person described are, in plain words', () => {
@@ -394,7 +448,59 @@ test('a pin\'s area is the district its point lies in, not its address\'s; the a
   assert.equal(pickDistrict([{ tags: { name: 'Praha', boundary: 'administrative', admin_level: '8' } }], []), null, 'a city is no district');
 });
 
-test('a two-city trip: an estimated ride that leaves the afternoon free keeps the second city\'s day, given as a range and when it arrives; the leg links its station\'s timetable; each base line gives its station\'s distance', async () => {
+test('the district lookup costs one short wait, not one a pin: a server that hangs, is busy or refuses is not asked for it again, the other one answers, and uw stay still asks both', async () => {
+  const site = 'slow-map-data';
+  ok(await uw(['new', site, '--asked', '', '--title', 'Prague', '--center', PRAGUE.join(','), '--zoom', '13']));
+  const PINS = [['Saint Vitus Cathedral, Prague', 'st-vitus', 'Hradčany'], ['Old Town Square, Prague', 'old-town-square', 'Old Town'], ['Charles Bridge, Prague', 'charles-bridge', 'Old Town']];
+  const servers = (...paths) => ({ UW_OVERPASS: paths.map((p) => `${mock.url}${p}`).join(','), INSTAFY_LOOKUP_STATE: path.join(tmp, `lookups-${paths.join('-').replace(/\W+/g, '-')}.json`) });
+  const pinAll = async (env) => {
+    for (const [query, id] of PINS) ok(await uw(['add-point', site, '--layer', 'sights', '--query', query, '--near', PRAGUE.join(','), '--id', id, '--replace'], { env }));
+    return Object.fromEntries(layerOf(site, 'sights').map((f) => [f.properties.id, f.properties.area]));
+  };
+  // the first server never answers, or is busy: asked once for the three pins, and each gets its district from the other
+  for (const first of ['/hang/a/interpreter', '/busy/a/interpreter']) {
+    const areas = await pinAll(servers(first, '/api/interpreter'));
+    assert.equal(askedOf(first), 1, first);
+    assert.deepEqual(areas, Object.fromEntries(PINS.map(([, id, area]) => [id, area])), first);
+  }
+  // both refuse it: each asked once, the pins keep their address's district, and uw stay asks for its hotels as ever
+  const limited = servers('/limited/a/interpreter', '/limited/b/interpreter');
+  assert.deepEqual(await pinAll(limited), { 'st-vitus': 'Lesser Town', 'old-town-square': 'Josefov', 'charles-bridge': 'Old Town' });
+  assert.deepEqual(['/limited/a/interpreter', '/limited/b/interpreter'].map(askedOf), [1, 1]);
+  const stay = ok(await uw(['stay', site, '--near', PRAGUE.join(','), '--near-label', 'the old town', '--layer', 'hotels', '--stop', 'prague', '--kinds', 'hotel', '--json'], { env: limited }));
+  assert.equal(stay.json.partial ?? null, null, 'the full map data, not the search that stands in for it');
+  assert.equal(stay.json.candidates, 3);
+  // a server another lookup found refusing is not asked for a district either
+  const refusing = servers('/refuse/a/interpreter');
+  await uw(['stay', site, '--near', PRAGUE.join(','), '--near-label', 'the old town', '--layer', 'hotels-2', '--stop', 'prague', '--kinds', 'hotel'], { env: refusing });
+  const before = askedOf('/refuse/a/interpreter');
+  assert.ok(before >= 1);
+  await pinAll(refusing);
+  assert.equal(askedOf('/refuse/a/interpreter'), before);
+});
+
+test('a pin\'s area keeps its address\'s own district when that holds the point, mapped at any level of a town\'s parts, and an English name is never replaced by one in another script', async () => {
+  const admin = (name, level, en) => ({ tags: { name, ...(en ? { 'name:en': en } : {}), boundary: 'administrative', admin_level: String(level) } });
+  // a tower in a district at level 7, in a village at level 9 that has no English name
+  assert.deepEqual(pickDistrict([admin('信義區', 7, 'Xinyi District'), admin('西村里', 9)], ['Xinyi District', '信義區']), { name: 'Xinyi District', local: '信義區', same: true });
+  for (const level of [6, 7, 8, 9, 10, 11]) assert.equal(pickDistrict([admin('Alfama', level)], ['Alfama'])?.same, true, `level ${level}`);
+  assert.equal(pickDistrict([admin('Alfama', 5)], ['Alfama']), null);
+  // the finest area that holds the point stays one at 9 to 11, never a coarser one, and in letters the address's is in
+  assert.equal(pickDistrict([admin('Lisboa', 7), admin('Estrela', 8)], ['Baixa']), null);
+  assert.equal(pickDistrict([admin('新宿区', 7, 'Shinjuku'), admin('百人町一丁目', 10)], ['Okubo', '大久保']), null);
+  assert.deepEqual(pickDistrict([admin('Πλάκα', 10), admin('Αθήνα', 9, 'Old Athens')], ['Syntagma', 'Σύνταγμα']), { name: 'Old Athens', local: 'Αθήνα', same: false }, 'the finest with a name in those letters');
+  assert.equal(pickDistrict([admin('Kakaʻako', 10)], ['Ala Moana'])?.name, 'Kakaʻako', 'a letter of no script of its own is no other script');
+  // an address with no English name of its district has none to lose
+  assert.equal(pickDistrict([admin('百人町一丁目', 10)], ['大久保']).name, '百人町一丁目');
+  assert.equal(pickDistrict([admin('百人町一丁目', 10)], [undefined, null])?.name, '百人町一丁目');
+  // through the command: the query asks for those levels too
+  const site = 'tokyo';
+  ok(await uw(['new', site, '--asked', '', '--title', 'Tokyo', '--center', SHINJUKU.join(','), '--zoom', '13']));
+  for (const [query, id] of [['Golden Gai, Tokyo', 'golden-gai'], ['Okubo Street, Tokyo', 'okubo-street']]) ok(await uw(['add-point', site, '--layer', 'sights', '--query', query, '--near', SHINJUKU.join(','), '--id', id]));
+  assert.deepEqual(layerOf(site, 'sights').map((f) => f.properties.area), ['Shinjuku', 'Okubo']);
+});
+
+test('a two-city trip: an estimated ride that leaves the afternoon free keeps the second city\'s day, given as a range with no hour; the leg links its station\'s timetable; each base line gives its station\'s distance', async () => {
   const site = 'two-cities';
   ok(await uw(['new', site, '--asked', '', '--title', 'Bordeaux & Toulouse', '--ask', 'Four days in Bordeaux and Toulouse', '--center', BORDEAUX.join(','), '--zoom', '7',
     '--expect', 'Bordeaux:2,Toulouse:2']));
@@ -418,13 +524,14 @@ test('a two-city trip: an estimated ride that leaves the afternoon free keeps th
   const r = ok(await uw(['plan', site, '--stops', 'stops', '--ids', 'bordeaux,toulouse', '--nights', '2,2', '--start', '2026-11-26', '--legs', 'trip', '--stays', 'stays', '--sights', 'sights', '--json']));
   const days = cfgOf(site).plan.days;
   assert.deepEqual(days.map((d) => d.title), ['Thu 26 Nov · Bordeaux', 'Fri 27 Nov · Bordeaux', 'Sat 28 Nov · Bordeaux → Toulouse', 'Sun 29 Nov · Toulouse', 'Mon 30 Nov · Toulouse: depart']);
-  // the ride: an estimate given as a range from its rail distance, leaving the afternoon free, linked to the timetable
-  // its station's operator keeps
+  // the ride: an estimate given as a range from its rail distance, with no hour of arrival, linked to the timetable its
+  // station's operator keeps
   const ride = days[2].items[0];
-  assert.equal(ride.text, '🚆 Bordeaux → Toulouse · about 2–3.5 h by train (estimate from 265 km; check the timetable) · leave by mid-morning, arrive around 13:30');
+  assert.equal(ride.text, '🚆 Bordeaux → Toulouse · about 2–3.5 h by train (estimate from 265 km; check the timetable)');
   assert.deepEqual([ride.url, ride.source], ['https://rail.example/timetables', 'Rail Operator']);
   // the second city keeps the two days the map expects: the day it is reached takes places
   assert.deepEqual(r.json.stop_days.map((s) => [s.name, s.days, s.expected]), [['Bordeaux', 2, 2], ['Toulouse', 2, 2]]);
+  assert.deepEqual(r.json.stop_days.map((s) => s.on_an_estimate), [undefined, ['Sat 28 Nov · Bordeaux → Toulouse']], 'that day rests on the estimate: said');
   assert.equal(refsOf(days[2]).length, 2);
   assert.equal(refsOf(days[3]).length, 2);
   // each base line: the walk it was found by, and its station by name and distance
@@ -445,13 +552,24 @@ test('a two-city trip: an estimated ride that leaves the afternoon free keeps th
   assert.equal(legEstimate({ mode: 'train', distance_km: 600 }), ' · about 6–9.5 h by train (estimate from 750 km; check the timetable)');
 });
 
-test('the trip guide asks for the places named and the days described, and the reply copies uw validate\'s days, a ride as an estimate, a five-star stay as one', () => {
-  const md = fs.readFileSync(path.join(SKILL, 'reference', 'itinerary.md'), 'utf8').replace(/\s+/g, ' ');
+test('the trip guide asks for the places named and the days described, and the reply copies uw validate\'s days, a ride as an estimate, a five-star stay as one', async () => {
+  const flat = (rel) => fs.readFileSync(path.join(SKILL, rel), 'utf8').replace(/\s+/g, ' ');
+  const md = flat('reference/itinerary.md');
   assert.match(md, /`--asked`, always: `""` for none\)/);
-  assert.match(md, /a day it describes is one day: `uw plan … --day "<their words>: <id>,<id>"`/);
+  // a day described: the days in the person's order, "day N" first in the words when they say which, in both guides
+  assert.match(md, /a day it describes is one day: `uw plan … --day "<their words>: <id>,<id>"`, the days in the person's order, the words starting with "day N" when they say which \("the first day", "on Friday"\)\./);
+  // (a trip of several stops counts its days from the first, travel days too: "the first day in Faro" is not day 1)
+  assert.match(flat('reference/several-stops.md'), /is one day, also when the plan runs again: `--day "<their words>: <id>,<id>"`, the days in the person's order, the words starting with "day N" \(the trip's day N, travel days counted\) when they say which \("the first day", "on Friday"\)\./);
+  const help = (await uw(['plan', '--help'])).out.replace(/\s+/g, ' ');
+  assert.match(help, /--day "<their words>: <id>,<id>,…" \(once per day, in the person's order\): a day the person described/);
+  assert.match(help, /Words that start with "day N" \("day 1 the old town": they said "the first day", or its date\) take the plan's day N/);
+  assert.match(help, /run again without --day keeps those days, and with --day has only the days it gives \(one kept before and not given again is named, with its --day; --day "" takes them off\)/);
   assert.match(md, /Every day the person asked for is planned or named: one the plan has no day for \(dates of three days over two nights: "5–7 March"\) is the day they travel/);
   assert.match(md, /5\. Each day as `uw validate` printed it last \("Days for the reply, as the plan stands now": copy them;/);
-  assert.match(md, /an estimate: said as one, with the range the plan gives \("about 2–3\.5 h by train, an estimate"\), never as a time/);
+  // an hour of arrival only for a ride whose time a page gave; a day that counts only on a guess is said so
+  assert.match(md, /what is sourced \(durations with their timetable, the hour of arrival where the leg gives one\) and what is an estimate: said as one, with the range the plan gives \("about 2–3\.5 h by train, an estimate"\), never as a time; a day that counts only on one is said so, with the timetable to check first\./);
+  assert.doesNotMatch(md, /arrive around/);
+  assert.match(help, /by its given time \(uw legs --durations\), and the leg then says "leave by mid-morning, arrive around <time>", else by the slow end of its estimate: no hour then, and the plan says that day rests on a guess/);
   assert.match(md, /A stay tagged five stars is named so when the `Assumed:` line says mid-range/);
   assert.match(fs.readFileSync(path.join(SKILL, 'SKILL.md'), 'utf8'), /`uw new sites\/<slug> --title "…" --ask "<ask>" --asked "<places named, not the city>"/);
 });
@@ -460,7 +578,7 @@ test('the trip guide asks for the places named and the days described, and the r
 // A day the person described at a later stop: the day that stop is reached is one of its days to see only after a ride
 // that leaves the afternoon free (or when the stop has no full day). A plan put that stop's other places, and a second
 // day the person described, on the travel day of a ride of 6.5–10.5 h, and still said the stop had one day to see.
-const twoCities = (km) => {
+const twoCities = (km, ride = {}) => {
   const A = [2.35, 48.85];
   const B = [A[0] + km / (111.32 * Math.cos((48.85 * Math.PI) / 180)) / 1.25, A[1]];
   const stop = (id, name, coord) => ({ id, layer: 'stops', props: { id, name, kind: 'city', nights: 2 }, coord });
@@ -471,7 +589,7 @@ const twoCities = (km) => {
     sight('a1', 'A One', at(A, 0.001, 0), 'a'), sight('a2', 'A Two', at(A, 0.002, 0), 'a'), sight('a3', 'A Three', at(A, 0.003, 0.001), 'a'), sight('a4', 'A Four', at(A, 0.004, 0.001), 'a'),
     sight('b1', 'B One', at(B, 0.001, 0), 'b'), sight('b2', 'B Two', at(B, 0.002, 0), 'b'), sight('b3', 'B Three', at(B, 0.02, 0.01), 'b'), sight('b4', 'B Four', at(B, 0.021, 0.01), 'b'),
   ];
-  const legs = [Object.assign({ type: 'Feature', geometry: { type: 'LineString', coordinates: [A, B] }, properties: { id: 'leg-1', order: 1, from: 'a', to: 'b', mode: 'train' } }, { _layer: 'trip' })];
+  const legs = [Object.assign({ type: 'Feature', geometry: { type: 'LineString', coordinates: [A, B] }, properties: { id: 'leg-1', order: 1, from: 'a', to: 'b', mode: 'train', ...ride } }, { _layer: 'trip' })];
   return (together) => buildPlan({ stops: [stop('a', 'Aville', A), stop('b', 'Bville', B)], nights: [2, 2], start: '2026-11-26', legs, sights, together });
 };
 const sightsOn = (d) => d.items.filter((it) => it.ref?.layer === 'sights').map((it) => it.ref.id);
@@ -502,20 +620,245 @@ test('a day the person described at a later stop: after a long ride the travel d
 test('a day the person described at a later stop after a short ride: the day it is reached is one of its days, for its other places or a second described day', () => {
   const short = twoCities(110);
   const one = short([port]);
-  assert.match(one.days[2].items[0].text, /leave by mid-morning, arrive around/);
+  assert.match(one.days[2].items[0].text, /^🚆 Aville → Bville · about [^·]+\(estimate from \d+ km; check the timetable\)$/);
   assert.deepEqual(sightsOn(one.days[3]).sort(), ['b1', 'b2']);
   assert.deepEqual(sightsOn(one.days[2]).sort(), ['b3', 'b4'], 'the other places, on the day it is reached');
   assert.deepEqual(one.no_day, []);
   assert.deepEqual(one.stop_days.find((r) => r.stop === 'b').days, ['Sat 28 Nov · Aville → Bville', 'Sun 29 Nov · Bville']);
+  // two described: in the order given, by date
   const two = short([port, hill]);
-  assert.deepEqual(sightsOn(two.days[2]).sort(), ['b3', 'b4']);
-  assert.match(two.days[2].text, /Up the hill: /);
+  assert.deepEqual([two.days[2], two.days[3]].map((d) => sightsOn(d).sort()), [['b1', 'b2'], ['b3', 'b4']]);
+  assert.match(two.days[2].text, /Around the old port: /);
+  assert.match(two.days[3].text, /^Up the hill: /);
   // one place left for the day it is reached: it takes places once it has two with their own page
   const lone = short([{ title: 'around the old port', refs: new Set(['sights:b1', 'sights:b2', 'sights:b3']) }]);
   assert.deepEqual(sightsOn(lone.days[2]), []);
   assert.deepEqual(lone.no_day, ['sights:b4']);
   const report = stopDaysReport(lone, { expected: [{ name: 'Bville', nights: 2 }], propsOf: (id) => ({ name: id === 'b' ? 'Bville' : 'Aville' }), sightLayers: ['sights'] });
   assert.ok(report.lines.some((l) => /^Sat 28 Nov, the day Bville is reached \(a ride of about [^)]+\), has nothing to see yet, so Bville has 1 day to see of 2: it takes places once Bville has 2 with a page of their own for that day, beside the day the person described \(it has 1\)/.test(l)), report.lines.join('\n'));
+});
+
+// ---------------------------------------------------------------------------
+// The days the person describes, in the order given and on the day they name. "Day 1 the old town, day 2 the museums,
+// day 3 the beach" put the beach on the first day: a stop's full days were handed out before the day of arrival. "The
+// first day around the old town" stood under the second day in those very words, and on a trip that comes back to a
+// city one described day was split over both visits, "they lie at more than one stop of the trip".
+const PORTO = [-8.611, 41.147], LISBON = [-9.139, 38.713];
+const spot = (id, at, stop) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: at },
+  properties: { id, name: id, stop, source_url: `https://sights.example/${id}`, source: 'sights.example' }, _layer: 'sights' });
+const cityStop = (id, name, coord) => ({ id, layer: 'stops', props: { id, name, kind: 'city' }, coord });
+/** `n` days in Porto from a Friday, with two places for each word of `names` ("old": old1 and old2), an area each. */
+const portoDays = (n, names) => (together) => buildPlan({ stops: [cityStop('porto', 'Porto', PORTO)], nights: [n], start: '2027-05-07', together,
+  sights: names.flatMap((w, i) => [1, 2].map((k) => spot(`${w}${k}`, [PORTO[0] + 0.03 * (i + 1) + 0.001 * k, PORTO[1]], 'porto'))) });
+const described = (title, ...ids) => ({ title, refs: new Set(ids.map((id) => `sights:${id}`)) });
+const areaDay = (title, w) => described(title, `${w}1`, `${w}2`);
+/** What is on each day: the words its places' ids start with ("old", "old+sea"). */
+const areasOn = (built) => built.days.map((d) => [...new Set(sightsOn(d).map((id) => id.replace(/\d$/, '')))].join('+'));
+
+test('a ride guessed from its distance keeps its range and its places and gives no hour, and the days to see say which day rests on it; a sourced time gives the hour', () => {
+  const report = (built, sightLayers = ['sights']) => stopDaysReport(built, { expected: [{ name: 'Bville', nights: 2 }], propsOf: (id) => ({ name: id === 'b' ? 'Bville' : 'Aville' }), sightLayers });
+  const rests = 'Sat 28 Nov (Bville) counts as a day to see only if its ride is as short as estimated: say so in the reply, and to check the timetable first.';
+  const guessed = twoCities(110)([port, hill]);
+  assert.doesNotMatch(JSON.stringify(guessed.days), /arrive around/);
+  assert.equal(sightsOn(guessed.days[2]).length, 2, 'its places stay');
+  assert.match(report(guessed).lines[0], /Bville 2 of 2 \(Sat 28 Nov, Sun 29 Nov\)\.$/);
+  assert.equal(report(guessed).lines[1], rests);
+  assert.deepEqual(report(guessed).json.map((r) => r.on_an_estimate), [undefined, ['Sat 28 Nov · Aville → Bville']]);
+  // a plan with no places to see yet counts that day the same way
+  assert.ok(report(guessed, []).lines.includes(rests));
+  // the time a page gave: the hour, and nothing to check first
+  const sourced = twoCities(110, { duration: '1h25', duration_min: 85, duration_source: 'Timetable' })([port, hill]);
+  assert.equal(sourced.days[2].items[0].text, '🚆 Aville → Bville · 1h25 (Timetable) · leave by mid-morning, arrive around 11:30');
+  assert.deepEqual(report(sourced).lines.filter((l) => /estimated/.test(l)), []);
+  assert.equal(report(sourced).json[1].on_an_estimate, undefined);
+  // a day with nothing on it yet is not counted, and the day of a long ride is the ride's: neither rests on the guess
+  for (const built of [twoCities(110)([described('around the old port', 'b1', 'b2', 'b3')]), twoCities(820)([port])]) {
+    assert.deepEqual(report(built).lines.filter((l) => l === rests), []);
+  }
+});
+
+test('the days the person describes come in the order given, by date, on one base and over two cities', () => {
+  const three = portoDays(3, ['old', 'art', 'sea']);
+  const all = three([areaDay('the old town', 'old'), areaDay('the museums', 'art'), areaDay('the beach', 'sea')]);
+  assert.deepEqual(all.days.map((d) => d.title), ['Fri 7 May · Porto', 'Sat 8 May · Porto', 'Sun 9 May · Porto']);
+  assert.deepEqual(areasOn(all), ['old', 'art', 'sea']);
+  assert.match(all.days[0].text, /^Arrive in Porto; night 1 of 3\. The old town: /);
+  assert.match(all.days[2].text, /^The beach: /);
+  assert.deepEqual(areasOn(three([areaDay('the beach', 'sea'), areaDay('the old town', 'old'), areaDay('the museums', 'art')])), ['sea', 'old', 'art']);
+  assert.deepEqual(areasOn(portoDays(2, ['old', 'sea'])([areaDay('the old town', 'old'), areaDay('the beach', 'sea')])), ['old', 'sea'], 'two on a stay of two days');
+  // fewer described than days: the stop's first full days, as before, and the other places on the other days
+  assert.deepEqual(areasOn(three([areaDay('the beach', 'sea')])), ['old', 'sea', 'art']);
+  assert.deepEqual(areasOn(three([areaDay('the beach', 'sea'), areaDay('the old town', 'old')])), ['art', 'sea', 'old']);
+  // four days over two cities, each described, the second city reached after a short ride
+  const four = twoCities(110)([described('the old town', 'a1', 'a2'), described('the museums', 'a3', 'a4'), port, hill]);
+  assert.deepEqual(four.days.slice(0, 4).map((d) => sightsOn(d).sort()), [['a1', 'a2'], ['a3', 'a4'], ['b1', 'b2'], ['b3', 'b4']]);
+});
+
+test('words that start with "day N" mean the plan\'s day N; the day\'s text leaves the number to its date', () => {
+  const three = portoDays(3, ['old', 'art', 'sea']);
+  // "the first day around the old town", the two others open
+  const first = three([areaDay('day 1 around the old town', 'old')]);
+  assert.deepEqual(sightsOn(first.days[0]).sort(), ['old1', 'old2']);
+  assert.match(first.days[0].text, /^Arrive in Porto; night 1 of 3\. Around the old town: /);
+  assert.deepEqual(areasOn(first).slice(1).sort(), ['art', 'sea'], 'the other days take the other places');
+  // two of three named, the last one open; the number's forms; given out of order, with one that names no day
+  assert.deepEqual(areasOn(three([areaDay('day 1, the old town', 'old'), areaDay('Day 2: the beach', 'sea')])), ['old', 'sea', 'art']);
+  const mixed = three([areaDay('day 3 the beach', 'sea'), areaDay('the museums', 'art'), areaDay('day 1 the old town', 'old')]);
+  assert.deepEqual(areasOn(mixed), ['old', 'art', 'sea']);
+  assert.match(mixed.days[2].text, /^The beach: /);
+  // the plan's own separator after the number is no part of their words
+  assert.match(three([areaDay('Day 3 · the beach', 'sea')]).days[2].text, /^The beach: /);
+  // the number alone names the day, whose text is its places
+  const bare = three([areaDay('day 2', 'sea')]);
+  assert.deepEqual(sightsOn(bare.days[1]).sort(), ['sea1', 'sea2']);
+  assert.equal(bare.days[1].text, 'sea1 · sea2');
+  // "a day trip" names no day
+  assert.deepEqual(areasOn(three([areaDay('day trip to the beach', 'sea')])), ['old', 'sea', 'art']);
+  // the day a later stop is reached after a short ride is one of its days
+  const ride = twoCities(110)([{ ...hill, title: 'day 3 up the hill' }]);
+  assert.deepEqual(sightsOn(ride.days[2]).sort(), ['b3', 'b4']);
+  assert.deepEqual(sightsOn(ride.days[3]).sort(), ['b1', 'b2']);
+});
+
+test('a day number the plan cannot give is said, with why: no such day, taken, a travel day, another stop\'s day; its places still get a day, whose text claims no number', () => {
+  const said = (built, together) => {
+    const days = describedDays({ days: built.days, together: together.map((t) => ({ title: t.title, refs: [...t.refs] })) });
+    return days.map((t) => [t.on.join(' + ').replace(/ · .*/, ''), dayNotTheirs(t, days, built.days)]);
+  };
+  const groups = [areaDay('day 5 the beach', 'sea'), areaDay('day 1 the old town', 'old'), areaDay('day 1 the museums', 'art')];
+  const three = portoDays(3, ['old', 'art', 'sea'])(groups);
+  assert.deepEqual(areasOn(three), ['old', 'sea', 'art']);
+  assert.deepEqual(said(three, groups), [['Sat 8 May', { day: 5, why: 'the plan has 3 days' }], ['Fri 7 May', null], ['Sun 9 May', { day: 1, why: 'another day they described has it' }]]);
+  assert.match(three.days[1].text, /^The beach: /);
+  // the travel day of a long ride, the day the traveller leaves, a day at the other stop
+  const long = twoCities(820);
+  for (const [n, why] of [[3, 'that is a travel day, Sat 28 Nov · Aville → Bville'], [5, 'that is Mon 30 Nov · Bville: depart'], [1, 'that is Thu 26 Nov · Aville'], [0, 'the plan has 5 days']]) {
+    const asked = [{ ...port, title: `day ${n} around the old port` }];
+    const built = long(asked);
+    assert.deepEqual(sightsOn(built.days[3]).sort(), ['b1', 'b2']);
+    assert.match(built.days[3].text, /^Around the old port: /);
+    assert.deepEqual(said(built, asked), [['Sun 29 Nov', { day: n, why }]]);
+  }
+  // with no day left at their stop, the places are on none, and the number is said too
+  const both = [port, { ...hill, title: 'day 3 up the hill' }];
+  const built = long(both);
+  assert.deepEqual(built.no_day, ['sights:b3', 'sights:b4']);
+  assert.deepEqual(said(built, both), [['Sun 29 Nov', null], ['', { day: 3, why: 'that is a travel day, Sat 28 Nov · Aville → Bville' }]]);
+});
+
+test('uw plan puts the described days on the days asked, keeps them when planned again or moved a week, and says each number it could not give', async () => {
+  const site = 'porto-days';
+  ok(await uw(['new', site, '--asked', '', '--title', 'Porto in 3 days', '--center', PORTO.join(','), '--zoom', '13', '--expect', 'Porto:3']));
+  ok(await uw(['add-point', site, '--layer', 'stops', '--at', PORTO.join(','), '--name', 'Porto', '--kind', 'city', '--id', 'porto', '--props', '{"nights":3}']));
+  for (const [i, w] of ['old', 'art', 'sea'].entries()) for (const k of [1, 2]) {
+    ok(await pinAt(site, { id: `${w}${k}`, name: `${w} place ${k}`, at: [PORTO[0] + 0.03 * (i + 1) + 0.001 * k, PORTO[1]], page: `https://sights.example/${w}${k}` }, { stop: 'porto' }));
+  }
+  const plan = (more = [], { start = '2027-05-07', nights = '3' } = {}) => uw(['plan', site, '--stops', 'stops', '--ids', 'porto', '--nights', nights, '--start', start, '--sights', 'sights', ...more]);
+  const areas = () => areasOn(cfgOf(site).plan);
+  // refused for a day short of places: the days stand as a draft a reply may need, so the number is said there too
+  const short = await plan(['--day', 'day 6 the beach: sea1,sea2'], { nights: '4' });
+  assert.equal(short.code, 2, short.out + short.err);
+  assert.match(short.err, /^REFUSED: /);
+  assert.match(short.err, /^The day the person described \("day 6 the beach"\) is Sat 8 May · Porto, with each of its places \(not day 6: the plan has 4 days; say so in the reply\)\.$/m);
+  const first = ok(await plan(['--day', 'day 3 the beach: sea1,sea2', '--day', 'day 1 the old town: old1,old2']));
+  assert.deepEqual(areas(), ['old', 'art', 'sea']);
+  assert.match(first.out, /^The day the person described \("day 1 the old town"\) is Fri 7 May · Porto, with each of its places\.$/m);
+  // kept without --day, on the same day of the trip a week later
+  ok(await plan([], { start: '2027-05-14' }));
+  assert.deepEqual(areas(), ['old', 'art', 'sea']);
+  assert.equal(cfgOf(site).plan.days[0].title, 'Fri 14 May · Porto');
+  // a shorter trip has no day 3: said, and the day keeps its places
+  const two = ok(await plan(['--per-day', '4'], { nights: '2' }));
+  assert.match(two.out, /^The day the person described \("day 3 the beach"\) is Sat 8 May · Porto, with each of its places \(not day 3: the plan has 2 days; say so in the reply\)\.$/m);
+  // twice the same number, in both outputs
+  const days = ['--day', 'day 1 the old town: old1,old2', '--day', 'day 1 the beach: sea1,sea2'];
+  const twice = ok(await plan(days));
+  assert.match(twice.out, /^The day the person described \("day 1 the beach"\) is Sat 8 May · Porto, with each of its places \(not day 1: another day they described has it; say so in the reply\)\.$/m);
+  assert.deepEqual(ok(await plan([...days, '--json'])).json.described_days, [{ title: 'day 1 the old town', on: ['Fri 7 May · Porto'] },
+    { title: 'day 1 the beach', on: ['Sat 8 May · Porto'], not_day: { day: 1, why: 'another day they described has it' } }]);
+  // one place in two of them: on the first one's day, and the second says why it is split
+  const shared = ok(await plan(['--day', 'the old town: old1,old2', '--day', 'the beach: old2,sea1,sea2']));
+  assert.match(shared.out, /^The places the person described together \("the beach"\) sit on different days: .*: old place 2 is in another day they described too \(name each place in one --day\)\.$/m);
+});
+
+test('a trip that comes back to a city: a day the person described is whole, on the first visit with a day free, and the stop\'s other places still have theirs', () => {
+  const round = (nights, together) => {
+    const stops = [cityStop('lisbon', 'Lisbon', LISBON), cityStop('porto', 'Porto', PORTO), cityStop('lisbon', 'Lisbon', LISBON)];
+    const near = (c, i) => [c[0] + 0.002 * i, c[1]];
+    const sights = [...['x1', 'castle1', 'x2', 'castle2', 'x3', 'castle3', 'x4', 'castle4'].map((id, i) => spot(id, near(LISBON, i), 'lisbon')), ...['p1', 'p2', 'p3'].map((id, i) => spot(id, near(PORTO, i), 'porto'))];
+    return buildPlan({ stops, nights, start: '2026-11-26', sights, together });
+  };
+  const castle = described('around the castle', 'castle1', 'castle2', 'castle3', 'castle4');
+  for (const nights of [[2, 2, 2], [1, 2, 3], [3, 1, 1]]) {
+    const built = round(nights, [castle]);
+    const holds = built.days.filter((d) => sightsOn(d).some((id) => id.startsWith('castle')));
+    assert.equal(holds.length, 1, `${nights}: ${built.days.map((d) => `${d.title}: ${sightsOn(d)}`).join(' | ')}`);
+    assert.deepEqual(sightsOn(holds[0]).sort(), ['castle1', 'castle2', 'castle3', 'castle4']);
+    assert.ok(built.days.indexOf(holds[0]) < nights[0], 'on the first visit');
+    assert.deepEqual(built.days.flatMap(sightsOn).sort(), ['castle1', 'castle2', 'castle3', 'castle4', 'p1', 'p2', 'p3', 'x1', 'x2', 'x3', 'x4'], `every place on a day (${nights})`);
+    assert.deepEqual(built.no_day, []);
+  }
+  // named by its number, the second visit's day
+  const back = round([2, 2, 2], [{ ...castle, title: 'day 6 around the castle' }]);
+  assert.deepEqual(sightsOn(back.days[5]).sort(), ['castle1', 'castle2', 'castle3', 'castle4']);
+  assert.equal(back.days.flatMap(sightsOn).length, 11);
+  // ten places at the city and one day described: the last visit takes what the first had no room for (a plan left the
+  // tenth on no day, "each day already has --per-day 3", while each day of the second visit had two)
+  const ten = Array.from({ length: 10 }, (_, i) => spot(`l${i}`, [LISBON[0] + 0.006 * i, LISBON[1] + 0.003 * (i % 3)], 'lisbon'));
+  const trip = () => [cityStop('lisbon', 'Lisbon', LISBON), cityStop('porto', 'Porto', PORTO), cityStop('lisbon', 'Lisbon', LISBON)];
+  const many = buildPlan({ stops: trip(), nights: [2, 1, 3],
+    start: '2027-05-07', sights: [...ten, spot('p1', PORTO, 'porto')], together: [described('one day around the old town', 'l0', 'l1')] });
+  assert.deepEqual(sightsOn(many.days[1]), ['l0', 'l1']);
+  assert.deepEqual(many.days.flatMap(sightsOn).filter((id) => id !== 'p1').sort(), ten.map((f) => f.properties.id).sort(), many.days.map((d) => `${d.title}: ${sightsOn(d)}`).join(' | '));
+  assert.deepEqual(many.no_day, []);
+  // with no day described too: of eight places, the one night of the first visit holds three, the last visit the other
+  // five (it took only its share, four, and left one on no day beside a day of two)
+  const plain = buildPlan({ stops: trip(), nights: [1, 1, 3], start: '2027-05-07', sights: ten.slice(0, 8) });
+  assert.deepEqual(plain.days.flatMap(sightsOn).sort(), ten.slice(0, 8).map((f) => f.properties.id).sort(), plain.days.map((d) => `${d.title}: ${sightsOn(d)}`).join(' | '));
+});
+
+test('a --day has only the days it gives: one described before and not given again is named, with the --day that keeps it, on a draft too', async () => {
+  const site = 'porto-again';
+  ok(await uw(['new', site, '--asked', '', '--title', 'Porto in 3 days', '--center', PORTO.join(','), '--zoom', '13', '--expect', 'Porto:3']));
+  ok(await uw(['add-point', site, '--layer', 'stops', '--at', PORTO.join(','), '--name', 'Porto', '--kind', 'city', '--id', 'porto', '--props', '{"nights":3}']));
+  for (const [i, w] of ['old', 'art', 'sea'].entries()) for (const k of [1, 2, ...(w === 'art' ? [3] : [])]) {
+    ok(await pinAt(site, { id: `${w}${k}`, name: `${w} place ${k}`, at: [PORTO[0] + 0.03 * (i + 1) + 0.001 * k, PORTO[1]], page: `https://sights.example/${w}${k}` }, { stop: 'porto' }));
+  }
+  const plan = (more = [], nights = '3') => uw(['plan', site, '--stops', 'stops', '--ids', 'porto', '--nights', nights, '--start', '2027-05-07', '--sights', 'sights', ...more]);
+  const gone = /^No longer kept as (a day|days) the person described/m;
+  // refused as a draft (a day short of places), then the next day the person adds given alone: the draft has only it now
+  assert.equal((await plan(['--day', 'the old town: old1,old2'], '4')).code, 2);
+  const draft = await plan(['--day', 'the beach: sea1,sea2'], '4');
+  assert.equal(draft.code, 2, draft.out + draft.err);
+  assert.match(draft.err, /^No longer kept as a day the person described \(a --day replaces all the days given before\): --day "the old town: sights:old1,sights:old2"\. Run this command again with it too, unless the person no longer wants that day\.$/m);
+  assert.deepEqual(cfgOf(site).plan.together.map((t) => t.title), ['the beach']);
+  // both given: nothing to say; then a third day alone: both named
+  assert.doesNotMatch(ok(await plan(['--day', 'the old town: old1,old2', '--day', 'the beach: sea1,sea2'])).out, gone);
+  const third = ok(await plan(['--day', 'the museums: art1,art2']));
+  assert.match(third.out, /^No longer kept as days the person described \(a --day replaces all the days given before\): --day "the old town: sights:old1,sights:old2" --day "the beach: sights:sea1,sights:sea2"\. Run this command again with them too, unless the person no longer wants those days\.$/m);
+  // a day given again with a place more is that day; in the JSON, the day no longer kept
+  assert.doesNotMatch(ok(await plan(['--day', 'the museums: art1,art2,art3'])).out, gone);
+  assert.deepEqual(ok(await plan(['--day', 'the beach: sea1,sea2', '--json'])).json.no_longer_described, [{ title: 'the museums', refs: ['sights:art1', 'sights:art2', 'sights:art3'] }]);
+  // --day "" takes them off, as asked: nothing to say
+  const off = ok(await plan(['--day', '']));
+  assert.doesNotMatch(off.out, gone);
+  assert.equal(cfgOf(site).plan.together, undefined);
+});
+
+test('a day the person described with one place, refused: the refusal says the place added for it goes in its --day, and names no other short day so', async () => {
+  const site = 'porto-castle';
+  ok(await uw(['new', site, '--asked', '', '--title', 'Porto in 3 days', '--center', PORTO.join(','), '--zoom', '13', '--expect', 'Porto:3']));
+  ok(await uw(['add-point', site, '--layer', 'stops', '--at', PORTO.join(','), '--name', 'Porto', '--kind', 'city', '--id', 'porto', '--props', '{"nights":3}']));
+  for (const [id, name, at] of [['castle', 'Cheese Castle', [-8.6895, 41.1691]], ['cathedral', 'Porto Cathedral', [-8.6112, 41.1428]], ['riverside', 'Ribeira Riverside', [-8.6135, 41.1406]],
+    ['soares', 'Soares Museum', [-8.6213, 41.1478]], ['art', 'Serralves Museum', [-8.6596, 41.1597]]]) ok(await pinAt(site, { id, name, at, page: `https://sights.example/${id}` }, { stop: 'porto' }));
+  // "on Friday the castle": a place added near it would go to another day, and the same refusal came back each time
+  const r = await uw(['plan', site, '--stops', 'stops', '--ids', 'porto', '--nights', '3', '--start', '2027-05-07', '--sights', 'sights', '--day', 'day 1 the castle: castle', '--json']);
+  assert.equal(r.code, 2, r.out + r.err);
+  assert.deepEqual(r.json.short_days.map((d) => d.title), ['Fri 7 May · Porto', 'Sun 9 May · Porto']);
+  const line = 'Fri 7 May · Porto is a day the person described: it holds only the places its --day names, so add the new place\'s id to that --day too.';
+  assert.ok(r.err.split('\n').includes(line), r.err);
+  assert.ok(r.json.next.split('\n').includes(line));
+  assert.doesNotMatch(r.err, /Sun 9 May · Porto is a day the person described/);
 });
 
 test('a leg links its station\'s timetable only for a train, from the first address its tag holds; a tag that is no address is skipped, and the legs are written', async () => {
@@ -576,22 +919,26 @@ test('a page of places, no trip: uw new says at once that a city, an area or a k
   assert.match(fs.readFileSync(path.join(SKILL, 'SKILL.md'), 'utf8'), /`uw new sites\/<slug> --title "…" --ask "<ask>" --asked "<places named, not the city>"/);
 });
 
-test('every example and hint that makes a map gives --asked', () => {
-  const files = [path.join(HERE, '..', 'README.md'), path.join(SKILL, 'SKILL.md'), ...fs.readdirSync(path.join(SKILL, 'reference')).filter((f) => f.endsWith('.md')).map((f) => path.join(SKILL, 'reference', f)),
+test('every example and hint that makes a map gives --asked', async () => {
+  const files = [path.join(HERE, '..', 'README.md'), path.join(SKILL, 'SKILL.md'), UW, ...fs.readdirSync(path.join(SKILL, 'reference')).filter((f) => f.endsWith('.md')).map((f) => path.join(SKILL, 'reference', f)),
     ...fs.readdirSync(path.join(SKILL, 'scripts', 'lib')).filter((f) => f.endsWith('.mjs')).map((f) => path.join(SKILL, 'scripts', 'lib', f))];
   const without = [];
   for (const f of files) {
     const text = fs.readFileSync(f, 'utf8');
     // a command that makes a site: `uw new <dir> …`, its folder a placeholder, a path or a slug (a flag named in a
     // sentence, "uw new --expect", and "uw new … --expect" are no such command)
-    for (const m of text.matchAll(/uw new (\S+)([^\n`]*)/g)) {
-      if (!/^(<[^>]+>|\$\{[^}]+\}|[\w.<>-]*\/[\w<>/.-]*|[a-z][\w]*-[\w-]+|[A-Z])/.test(m[1]) || /--asked/.test(m[0])) continue;
+    for (const m of text.matchAll(/uw(?:\.mjs)? new (\S+)([^\n`]*)/g)) {
+      if (!/^(trip|<[^>]+>|\$\{[^}]+\}|[\w.<>-]*\/[\w<>/.-]*|[a-z][\w]*-[\w-]+|[A-Z])/.test(m[1]) || /--asked/.test(m[0])) continue;
       // "uw new <dir> ...": more options; "(the same options)": the command it ran, again
       if (/^ (\.\.\.|…)/.test(m[2]) || /\(the same options/.test(m[2])) continue;
       without.push(`${path.relative(path.join(HERE, '..'), f)}: ${m[0].slice(0, 70)}`);
     }
   }
   assert.deepEqual(without, []);
+  // the one "uw help" prints makes a map as printed, with a coordinate from geocode in it
+  const line = ok(await uw(['help'])).out.match(/^ *uw\.mjs (new .+)$/m)[1].replace('<lng,lat from geocode>', PRAGUE.join(','));
+  ok(await uw([...line.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2])));
+  assert.equal(cfgOf('trip').title, 'Taipei stay');
 });
 
 test('uw plan says where the days the person described at a later stop went, and the places no day had room for; uw validate warns of a described day on no day', async () => {
