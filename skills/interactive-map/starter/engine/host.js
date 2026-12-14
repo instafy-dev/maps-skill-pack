@@ -132,7 +132,7 @@ export class HostLink {
     if (o.ack !== false) this.emit('layout-ack', { v: 1, noun: 'map', ...done,
       // On an in-place reload the parent can see ready before the frame's load event.
       ...(this.win.__uwReady === true ? { drawn: true } : {}),
-      supports: ['insets', 'title', 'caps.geolocation', 'caps.location', 'reload', 'hotkey', 'select', 'lens', 'ask', 'done', 'page', 'navigate', 'view', 'tap', 'ready', 'map-resume'] });
+      supports: ['insets', 'title', 'caps.geolocation', 'caps.location', 'reload', 'hotkey', 'select', 'lens', 'ask', 'done', 'page', 'navigate', 'view', 'tap', 'ready', 'map-resume', 'map-selection'] });
     return done;
   }
   key() { return STASH + (this.win.location?.pathname || '/'); }
