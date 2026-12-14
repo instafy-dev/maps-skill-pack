@@ -22,6 +22,7 @@ const ENGINE = path.join(SKILL, 'starter', 'engine');
 const UW = path.join(SKILL, 'scripts', 'uw.mjs');
 const mod = async (f) => import(pathToFileURL(path.join(ENGINE, f)).href);
 const H = await mod('host.js');
+const { MapResume, layerKeys, validView } = await mod('resume.js');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uw-hostframe-'));
 const children = [];
@@ -130,6 +131,7 @@ test('HostLink: only the parent frame, one origin, an allowlist when the site ha
   const [type, ack] = sent[0];
   assert.equal(type, 'layout-ack');
   assert.equal(ack.v, 1);
+  assert.equal('drawn' in ack, false);
   assert.deepEqual(ack.insets, LAYOUT.insets);
   for (const s of ['insets', 'title', 'caps.geolocation', 'reload', 'hotkey', 'select', 'lens', 'ask', 'done', 'ready']) assert.ok(ack.supports.includes(s), s);
   assert.equal(seen.length, 1); assert.deepEqual(link.insets, LAYOUT.insets);
@@ -137,6 +139,9 @@ test('HostLink: only the parent frame, one origin, an allowlist when the site ha
   assert.equal(sent.length, 1, 'the first host to speak keeps the frame');
   win.post({ ...LAYOUT, insets: { top: 0, bottom: 320 } }, { origin: 'https://studio.example', source: parent });
   assert.equal(link.insets.bottom, 320, 'the half-height chat sheet raises the bottom inset');
+  win.__uwReady = true;
+  win.post(LAYOUT);
+  assert.equal(sent.at(-1)[1].drawn, true);
   // bind.parentOrigins
   const b = fakeWin(); const sentB = [];
   const linkB = new H.HostLink({ win: b.win, emit: (t) => sentB.push(t) }).start();
@@ -151,6 +156,102 @@ test('HostLink: only the parent frame, one origin, an allowlist when the site ha
   new H.HostLink({ win: c.win, emit: (t) => sentC.push(t) }).start();
   c.win.post(LAYOUT, { source: c.win });
   assert.equal(sentC.length, 0);
+});
+
+const VIEW = { camera: [-8.615, 41.148, 14.5, 24, 32], off: [1594549985], on: [1434485169] };
+const RESUME = { source: 'instafy-host', v: 1, type: 'map-resume', session: 'b17d7f67-0db3-493e-8951-bd832b48bc4a', view: VIEW };
+
+test('private views need finite camera values and at most 24 distinct plain layer keys', () => {
+  assert.ok(validView(VIEW));
+  for (const [i, bad] of [181, -91, 24.5, -181, 86].entries()) {
+    for (const n of [bad, NaN, Infinity, '0', null]) assert.equal(validView({ ...VIEW, camera: VIEW.camera.with(i, n) }), false);
+  }
+  for (const off of [[0x100000000], [-1], [1.5], ['cafes'], [1434485169], [1, 1], new Array(2), Array.from({ length: 24 }, (_, i) => i)]) {
+    assert.equal(validView({ ...VIEW, off }), false);
+  }
+  const keys = layerKeys(['tram', 'cafes', 'https://private', 'layer-161q7bq', 'layer-1g5k1wi', 'generated'].map(id => ({ id, created: id === 'generated' })));
+  assert.deepEqual([...keys], [[1434485169, 'tram'], [1594549985, 'cafes'], [3008160404, null]]);
+});
+
+function privateMap({ hash = '', store } = {}) {
+  const { win, parent } = fakeWin({ store });
+  win.location.hash = hash;
+  const sent = [], jumps = [], toggles = [];
+  parent.postMessage = (...args) => sent.push(args);
+  const E = {
+    booted: true, ui: {}, follow: { touchedAt: -Infinity }, userVis: new Map(),
+    map: { jumpTo: camera => jumps.push(camera), getCenter: () => ({ lng: 1, lat: 2 }), getZoom: () => 10, getPitch: () => 12, getBearing: () => 35 },
+    layers: { list: [{ id: 'cafes' }, { id: 'tram' }] },
+    setLayerVisible(id, on) { toggles.push([id, on]); this.userVis.set(id, on); },
+  };
+  const link = new MapResume(E, win);
+  new H.HostLink({ win, onResume: (d, origin) => link.start(d, origin) }).start();
+  return { win, link, E, sent, jumps, toggles };
+}
+
+test('one restore per ready document, only after an exact parent layout and only to that origin', () => {
+  const { win, E, link, jumps, toggles, sent } = privateMap();
+  win.__uwReady = true;
+  win.post(RESUME);
+  win.post(LAYOUT, { origin: 'null' });
+  win.post(RESUME, { origin: 'null' });
+  win.post(LAYOUT);
+  win.post(RESUME, { origin: 'https://other.example' });
+  win.post(RESUME, { source: {} });
+  for (const bad of [{ v: 2 }, { source: 'other' }, { session: 'private' }, { view: {} }]) win.post({ ...RESUME, ...bad });
+  win.__uwReady = false;
+  win.post(RESUME);
+  assert.deepEqual(jumps, []);
+  win.__uwReady = true;
+  win.post(RESUME);
+  win.post(RESUME);
+  assert.deepEqual(jumps, [{ center: [-8.615, 41.148], zoom: 14.5, bearing: 24, pitch: 32 }]);
+  assert.deepEqual(toggles, [['cafes', false], ['tram', true]]);
+  link.changed();
+  assert.deepEqual(sent, []);
+  E.map.getZoom = () => 15;
+  link.changed();
+  const view = { ...VIEW, camera: [1, 2, 15, 35, 12] };
+  assert.deepEqual(sent, [[{ source: 'instafy-map', v: 1, type: 'map-view', payload: { session: RESUME.session, view } }, 'https://studio.example']]);
+});
+
+test('one buffered view retains the final camera and a stable subset of 24 explicit overrides', () => {
+  const { win, E, link, sent } = privateMap();
+  win.__uwReady = true;
+  E.layers.list = Array.from({ length: 34 }, (_, i) => ({ id: 'group-' + i }));
+  for (const { id } of E.layers.list) {
+    link.overrides.add(id);
+    E.userVis.set(id, id.endsWith('8'));
+    link.changed();
+  }
+  E.map.getZoom = () => 15;
+  link.changed();
+  assert.deepEqual(sent, []);
+  win.post(LAYOUT);
+  win.post(RESUME);
+  assert.equal(sent.length, 1);
+  const { camera, off, on } = sent[0][0].payload.view;
+  assert.equal(camera[2], 15);
+  assert.equal(off.length + on.length, 24);
+  E.layers.list.reverse();
+  E.map.getZoom = () => 16;
+  link.changed();
+  assert.deepEqual(sent.at(-1)[0].payload.view, { camera: camera.with(2, 16), off, on });
+});
+
+test('a shared link, selection, personal action or previous location/follow wins over a late restore', () => {
+  const store = new Map();
+  privateMap({ store }).link.block();
+  for (const action of ['hash', 'selection', 'gesture', 'movement', 'blocked']) {
+    const { win, E, link, jumps, toggles } = privateMap({ hash: action === 'hash' ? '#off=tram' : '', store: action === 'blocked' ? store : undefined });
+    win.__uwReady = true;
+    if (action === 'selection') E.sel = { id: 'stop' };
+    if (action === 'gesture') E.follow.touchedAt = 123;
+    if (action === 'movement') link.changed();
+    win.post(LAYOUT);
+    win.post(RESUME);
+    assert.deepEqual([...jumps, ...toggles], [], action);
+  }
 });
 
 test('HostLink: a wide Studio frame hides the title before the first message; a soft reload restores the last layout without a flash', () => {

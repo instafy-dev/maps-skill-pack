@@ -2,6 +2,7 @@
 // Loads map.config.json, renders layers with MapLibre (global `maplibregl`), builds the phone-first UI and exposes window.uw.
 import { emit as bridgeEmit, setTitle as bridgeTitle, embedded, post as bridgePost } from './bridge.js';
 import { HostLink, hotkeyOf, locateMessage, stashReload, takeReload, reloadNote } from './host.js';
+import { MapResume } from './resume.js';
 import { FollowLink, parseState, encodeView, boxOf, cameraFor, isOwnGesture } from './follow.js';
 import { Locator } from './locate.js';
 import { NavHistory } from './nav.js';
@@ -54,6 +55,11 @@ const E = {
     window.__uwErrors.push(String(msg));
   },
 };
+const resume = new MapResume(E, window);
+function hostFollow(d, origin) {
+  if (d.type !== 'present' || d.on === true) resume.block();
+  return follow.handle(d, origin);
+}
 // an embedding host (Instafy Studio): its chrome over the frame, title and capabilities (host.js, §3.7)
 const hostLink = new HostLink({
   emit: (type, payload) => E.emit(type, payload),
@@ -71,7 +77,8 @@ const hostLink = new HostLink({
   // answers to "Show my location" from a host that locates for us (caps.location "host", locate.js)
   onLocation: (d) => locator.receive(d),
   // follow mode: present / apply-view / apply-tap (follow.js)
-  onFollow: (d, origin) => follow.handle(d, origin),
+  onFollow: hostFollow,
+  onResume: (d, origin) => resume.start(d, origin),
 }).start();
 E.hostLayout = (d) => hostLink.accept(d);
 // follow mode (Instafy docs/Follow-Mode.md): while the host says "present", the view goes out at most 10 times a second; a
@@ -83,7 +90,7 @@ const follow = new FollowLink({
   send: (msg, origin) => bridgePost(msg, origin || hostLink.origin || '*'),
 });
 E.follow = follow;
-E.hostFollow = (d) => follow.handle(d, null);
+E.hostFollow = (d) => hostFollow(d, null);
 // the person's own gestures on the site (a follower stops following); moves during a drag keep the quiet window open
 for (const t of ['pointerdown', 'wheel', 'touchstart', 'keydown']) document.addEventListener(t, (e) => { if (isOwnGesture(e)) follow.touched(true); }, { capture: true, passive: true });
 for (const t of ['pointermove', 'touchmove']) document.addEventListener(t, (e) => { if (e.isTrusted !== false && (e.type === 'touchmove' || e.buttons)) follow.touched(false); }, { capture: true, passive: true });
@@ -405,7 +412,8 @@ function camKey() {
 function refitFirstView() {
   if (!E.map || !E.firstView || E.viewTouched || E.sel || E.ui.card || E.camOnMe) return;
   if (camKey() !== E.firstView) { E.firstView = null; return; }
-  home(false);
+  resume.fitting = true;
+  try { home(false); } finally { resume.fitting = false; }
   E.firstView = camKey();
 }
 /** Ease so a point is visible in the uncovered part of the map. */
@@ -494,7 +502,7 @@ function select(layerId, id, o = {}) {
   clearSelState();
   // v0: selecting a hidden layer turns it on. With a question, a hidden context layer stays hidden: the selection
   // layer shows the one feature (selected features are always shown)
-  if (!L.visible && !E.Q) setLayerVisible(L.id, true);
+  if (!L.visible && !E.Q) setLayerVisible(L.id, true, { reveal: true });
   E.sel = { layer: L.id, id, point: f.geometry.type === 'Point' && L.type !== 'grid', size: L.tier === 'option' ? 40 : L.size };
   if (L.type === 'points') E.map.setFeatureState({ source: L.sources[0], id }, { selected: true });
   E.map.setGlobalStateProperty('sel_' + L.id, id);
@@ -765,7 +773,7 @@ function stopWalk() {
 function walk(layerId, fid) {
   const L = E.layers.byId.get(layerId);
   if (!L || L.error) { E.ui.toast('Nothing to walk here yet'); return; }
-  if (!L.visible) setLayerVisible(L.id, true);
+  if (!L.visible) setLayerVisible(L.id, true, { reveal: true });
   const f = fid != null ? L.byFid.get(String(fid)) : L.data.features.find((x) => /Line/.test(x.geometry.type)) || L.data.features[0];
   if (!f) return;
   if (L.type === 'areas') {
@@ -1200,6 +1208,9 @@ function setLayerVisible(id, on, o = {}) {
   updateLegend();
   renderLayersTab();
   if (!o.quiet) E.emit('layer', { layer: id, id, name: L.title, visible: !!on });
+  if (o.quiet || o.reveal || !!on === baseVisible(L)) resume.overrides.delete(id);
+  else resume.overrides.add(id);
+  if (!o.quiet && !o.reveal) resume.changed();
   writeHash();
 }
 
@@ -1313,6 +1324,14 @@ function bindMap() {
   cont.addEventListener('mousedown', () => { if (E.walking) stopWalk(); });
   map.on('movestart', (e) => { if (e.originalEvent && e.originalEvent.type !== 'touchstart') cancel(); });
   map.on('moveend', () => { writeHash(); layoutNotes(); edgeLabels(); if (E.air?.locs.length > 1 && !E.sel) updateAir(); });
+  // MapLibre emits a moveend even on a resize. A default fit is a new baseline, never a personal edit.
+  let resumeCamera = camKey();
+  map.on('resize', () => { resumeCamera = camKey(); });
+  map.on('moveend', () => {
+    const key = camKey();
+    if (key !== resumeCamera && !resume.fitting) resume.changed();
+    resumeCamera = key;
+  });
   // follow mode: the presenter's camera goes out while it moves (follow.js keeps it to 10 a second)
   map.on('move', () => follow.changed());
   // any move but the "Show my location" flight takes the camera off the viewer's own position
@@ -1365,6 +1384,7 @@ function edgeLabels() {
 let meMarker = null;
 /** a position (from the browser or the host) → the "me" dot; the first fix of a request flies there */
 function showMe(pos, info = {}) {
+  resume.block();
   if (!E.map) return;
   const ll = [pos.coords.longitude, pos.coords.latitude];
   if (!meMarker) meMarker = new maplibregl.Marker({ element: h('div.uw-me', h('span')) }).setLngLat(ll).addTo(E.map); else meMarker.setLngLat(ll);
@@ -1700,6 +1720,7 @@ async function boot() {
     describePage();
     for (const id of hash.off) if (E.layers.byId.has(id)) E.userVis.set(id, false);
     for (const id of hash.on) if (E.layers.byId.has(id)) E.userVis.set(id, true);
+    for (const id of E.userVis.keys()) resume.overrides.add(id);
     for (const L of E.layers.list) applyVisibility(L);
     E.layers.refreshTimes(E.hour);
     applyVotesState();
@@ -1762,6 +1783,7 @@ async function boot() {
     refreshPanels({ soft: true });
     bindMap();
     window.addEventListener('hashchange', () => {
+      resume.linked = true;
       const s = readHash();
       if (s.t != null && s.t !== E.hour) setTime(s.t, { final: true });
       if (s.v != null && Math.abs(s.v - E.vibe) > 0.001) setVibe(s.v, { final: true });

@@ -75,9 +75,10 @@ export function applyLayout(L, root, name = 'host') {
 }
 
 export class HostLink {
-  /** @param {object} o { win, emit(type, payload), onLayout(layout), onLocation(message), onFollow(message, origin) } */
-  constructor({ win = globalThis.window, emit = () => {}, onLayout = () => {}, onLocation = () => {}, onFollow = () => {} } = {}) {
+  /** @param {object} o { win, emit(type, payload), onLayout(layout), onLocation(message), onFollow(message, origin), onResume(message, origin) } */
+  constructor({ win = globalThis.window, emit = () => {}, onLayout = () => {}, onLocation = () => {}, onFollow = () => {}, onResume = () => false } = {}) {
     this.win = win; this.emit = emit; this.onLayout = onLayout; this.onLocation = onLocation; this.onFollow = onFollow;
+    this.onResume = onResume;
     this.name = null; this.layout = null; this.origin = null; this.origins = null;
     this.insets = { top: 0, bottom: 0, left: 0, right: 0 };
   }
@@ -105,10 +106,13 @@ export class HostLink {
     const L = parseLayout(d);
     const loc = !L && d && typeof d === 'object' && d.source === 'instafy-host' && LOCATION_TYPES.includes(d.type);
     const fol = !L && !loc && d && typeof d === 'object' && d.source === 'instafy-host' && FOLLOW_TYPES.includes(d.type);
-    if (!L && !loc && !fol) return false;
+    const resume = d?.source === 'instafy-host' && d.v === 1 && d.type === 'map-resume';
+    if (!L && !loc && !fol && !resume) return false;
     if (!this.embedded || e.source !== this.win.parent) return false;
     if (this.origins && !this.origins.includes(e.origin)) return false;
     if (this.origin && e.origin !== this.origin) return false; // the first host to speak keeps the frame
+    // Only the parent that sent a layout can opt in. Never a port, a stashed layout or an opaque origin.
+    if (resume) return !!this.origin && this.onResume(d, this.origin);
     // a position answers a request, so only the host that sent the layout (or one the site allows) may give one
     if (loc) { try { return this.onLocation(d) !== false; } catch (err) { console.warn('[map] host location:', err?.message); return false; } }
     // views go back only to the origin that asked for them
@@ -125,7 +129,10 @@ export class HostLink {
     const done = applyLayout(L, this.root, this.name || 'host');
     if (o.stash !== false) this.stash(L);
     try { this.onLayout(L); } catch (err) { console.warn('[map] host layout:', err?.message); }
-    if (o.ack !== false) this.emit('layout-ack', { v: 1, noun: 'map', ...done, supports: ['insets', 'title', 'caps.geolocation', 'caps.location', 'reload', 'hotkey', 'select', 'lens', 'ask', 'done', 'page', 'navigate', 'view', 'tap', 'ready'] });
+    if (o.ack !== false) this.emit('layout-ack', { v: 1, noun: 'map', ...done,
+      // On an in-place reload the parent can see ready before the frame's load event.
+      ...(this.win.__uwReady === true ? { drawn: true } : {}),
+      supports: ['insets', 'title', 'caps.geolocation', 'caps.location', 'reload', 'hotkey', 'select', 'lens', 'ask', 'done', 'page', 'navigate', 'view', 'tap', 'ready', 'map-resume'] });
     return done;
   }
   key() { return STASH + (this.win.location?.pathname || '/'); }
