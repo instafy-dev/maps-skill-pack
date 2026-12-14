@@ -3,6 +3,13 @@
 All notable changes to this pack. Versions follow [semantic versioning](https://semver.org/); the release tag is
 `v<version>` and `skills/interactive-map/.instafy-pack.json` carries the same version.
 
+## 0.1.44 (unreleased)
+
+- **Reopen a map where you left it.** A supporting Studio viewer can restore the camera and your layer switches
+  when the same chat reopens in the same browser tab. A shared link or a change you make while the map opens
+  takes priority. The viewer stops saving changes after using location or follow mode. Existing maps can pick up
+  the new engine with `uw upgrade`.
+
 ## 0.1.43 (2026-12-11)
 
 - **The days a person describes come in the order given.** "Day 1 the old town, day 2 the museums, day 3 the beach"

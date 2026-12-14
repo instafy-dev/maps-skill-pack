@@ -64,6 +64,25 @@ not detached: one `(cd <site> && instafy preview open --title "<title>" --serve-
 --json)`, run where `uw new` ran, picks its port, serves the site from its own folder and shows its preview card, which
 the space can start again after the server stops. A folder with no `index.html` answers 404, never a list of its files.
 
+### Resuming a map in Studio
+
+A supporting host can remember the camera and explicit layer switches when it opens a fresh viewer for the same map.
+A shared link, selection or interaction in the new viewer takes priority. To update a map made with an older engine,
+inspect `uw upgrade my-map --dry-run` and use `uw upgrade my-map` to replace the kit-owned engine files.
+
+The map advertises `map-resume` in `layout-ack` and includes `drawn: true` once ready, even if the host missed
+the initial `ready` message during a reload. After either signal, the parent that sent the layout can send one
+`{source: "instafy-host", v: 1, type: "map-resume", session, view}` per document. Use a fresh UUID for `session`
+and `null` for `view` on first use. Later changes go only to that parent's origin as
+`{source: "instafy-map", v: 1, type: "map-view", payload: {session, view}}`. Check the frame, origin and session
+before accepting updates. Scope storage to the signed-in person, chat and map within the tab.
+
+The view contains only `camera: [longitude, latitude, zoom, bearing, pitch]` and `off` and `on` arrays. The arrays
+hold up to 24 distinct unsigned 32-bit FNV-1a hashes of ASCII layer IDs in total. The map skips ambiguous keys,
+removed layers and temporary layers. A location fix or participation in follow mode disables this channel for the
+viewer, including soft reloads when session storage is available. The host should also stop accepting updates in
+those cases and keep viewer addresses, URL fragments and session IDs out of saved views.
+
 ### Commands
 
 | Group | Commands |

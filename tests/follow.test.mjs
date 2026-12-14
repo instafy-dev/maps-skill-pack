@@ -247,7 +247,9 @@ test('host.js: present / apply-view / apply-tap get the layout\'s frame and orig
 test('engine wiring: views only via the follow link, to the host\'s origin; Locate sets cam:null until a move; no tap on the "me" dot', () => {
   const src = fs.readFileSync(path.join(ENGINE, 'engine.js'), 'utf8');
   assert.match(src, /send: \(msg, origin\) => bridgePost\(msg, origin \|\| hostLink\.origin \|\| '\*'\)/);
-  assert.match(src, /onFollow: \(d, origin\) => follow\.handle\(d, origin\)/);
+  assert.match(src, /onFollow: hostFollow,/);
+  assert.match(src, /function hostFollow\(d, origin\) \{[^}]*resume\.block\(\);\s*return follow\.handle\(d, origin\);/);
+  assert.match(src, /E\.hostFollow = \(d\) => hostFollow\(d, null\)/);
   assert.match(src, /if \(!\(E\.camOnMe && !o\.location\)\)/);
   const me = src.slice(src.indexOf('function showMe('), src.indexOf('function buildFabs('));
   assert.match(me, /E\.camOnMe = true;\s*E\.map\.flyTo\([^;]*\{ uwMe: true \}\)/);

@@ -161,6 +161,101 @@ async function pixel(page, x, y) {
 }
 const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
+test('a fresh viewer resumes the private camera and layer toggles, then stops sending after location or follow', { skip, timeout: 120000 }, async () => {
+  const dir = makeSite('resume');
+  const { page, frame, errors, release, size } = await openHosted(dir, { reducedMotion: 'reduce' }, { w: 1050, h: 700 });
+  release();
+  // A second server gives the same map a different viewer origin, as a Studio reload does.
+  const fresh = async () => {
+    const site = createStaticServer(dir);
+    const port = await listen(site, 0, '127.0.0.1');
+    closers.push(() => new Promise(resolve => site.close(resolve)));
+    await frame.goto(`http://127.0.0.1:${port}/?instafy_host=studio`);
+  };
+  const post = data => page.evaluate(([origin, data]) => {
+    document.getElementById('f').contentWindow.postMessage({ source: 'instafy-host', v: 1, ...data }, origin);
+  }, [new URL(frame.url()).origin, data]);
+  // A layout ack also fences any earlier parent messages.
+  const layout = async () => {
+    await page.evaluate(() => { window.__msgs = window.__msgs.filter(m => m.type !== 'layout-ack'); });
+    await post({ type: 'layout', caps: { location: 'host' } });
+    await page.waitForFunction(() => window.__msgs.some(m => m.type === 'layout-ack' && m.payload.supports.includes('map-resume')));
+  };
+  const resume = async view => {
+    await layout();
+    await frame.waitForFunction(() => window.__uwReady);
+    const session = await page.evaluate(() => crypto.randomUUID());
+    await post({ type: 'map-resume', session, view });
+    await layout();
+    return session;
+  };
+  const reports = () => page.evaluate(() => window.__msgs.filter(m => m.type === 'map-view'));
+  const refit = async () => {
+    for (const w of [390, 1050]) {
+      await size(w, 700);
+      await frame.waitForFunction(width => uw.map.getCanvas().clientWidth === width, w);
+      await frame.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+        uw.map.fire('moveend'); resolve();
+      }))));
+    }
+    await layout();
+    assert.ok(await page.evaluate(() => window.__msgs.some(m => m.type === 'layout-ack' && m.payload.drawn === true)));
+  };
+  const first = await resume(null);
+  await refit();
+  assert.deepEqual(await reports(), [], 'consecutive resizes never freeze a default view');
+  await frame.evaluate(() => {
+    uw.map.jumpTo({ center: [-8.615, 41.148], zoom: 14.5, bearing: 24, pitch: 32 });
+    uw.setLayerVisible('sights', false);
+  });
+  await page.waitForFunction(() => window.__msgs.some(m => m.type === 'map-view' && m.payload.view.off.length === 1));
+  const sent = await reports(), { session, view } = sent.at(-1).payload;
+  assert.equal(session, first);
+  assert.deepEqual(Object.keys(view).sort(), ['camera', 'off', 'on']);
+  assert.ok(view.camera.every((x, i) => Math.abs(x - [-8.615, 41.148, 14.5, 24, 32][i]) < 1e-6));
+  assert.ok(Number.isInteger(view.off[0]));
+  await fresh();
+  await frame.waitForFunction(() => window.__uwReady);
+  await refit();
+  const second = await resume(view);
+  await frame.waitForFunction(() => location.hash.includes('off=sights') && location.hash.includes('@=-8.61500,41.14800,14.50,24,32'));
+  assert.deepEqual(await reports(), sent, 'no echo on restore');
+  await frame.evaluate(() => uw.setLayerVisible('sights', true));
+  await layout();
+  const after = await reports();
+  assert.equal(after.at(-1).payload.session, second);
+  assert.deepEqual(after.at(-1).payload.view.off, []);
+  assert.deepEqual(await page.evaluate(() => window.__msgs.filter(m => ['view', 'tap', 'interact'].includes(m.type))), []);
+  await frame.locator('[data-id="uw-locate"]').click();
+  const id = await page.waitForFunction(() => window.__msgs.find(m => m.type === 'location-request')?.payload.id);
+  await post({ type: 'location', payload: { id: await id.jsonValue(), coords: { latitude: 42, longitude: 10, accuracy: 10 }, timestamp: Date.now() } });
+  await frame.locator('.uw-me').waitFor({ state: 'attached' });
+  await frame.evaluate(() => uw.map.jumpTo({ zoom: 16 }));
+  await layout();
+  assert.deepEqual(await reports(), after, 'no location or subsequent movements');
+  await fresh();
+  await layout();
+  await frame.waitForFunction(() => window.__uwReady);
+  await frame.evaluate(() => {
+    uw.map.jumpTo({ zoom: 16 });
+    uw.setLayerVisible('stays', false);
+  });
+  assert.deepEqual(await reports(), after, 'no update before the handshake');
+  const third = await resume(view);
+  const early = await reports();
+  assert.equal(early.length, after.length + 1);
+  assert.equal(early.at(-1).payload.session, third);
+  assert.equal(early.at(-1).payload.view.camera[2], 16);
+  assert.notDeepEqual(early.at(-1).payload.view.off, view.off);
+  assert.match(await frame.evaluate(() => uw.view().s), /off=stays/);
+  await post({ type: 'apply-view', payload: await frame.evaluate(() => uw.view()), smooth: false });
+  await frame.waitForFunction(() => uw.follow.following);
+  await frame.evaluate(() => uw.map.jumpTo({ zoom: 15 }));
+  await layout();
+  assert.deepEqual(await reports(), early, 'the presenter’s view is private');
+  assert.deepEqual(errors, []);
+});
+
 test('a dark page draws a dark map from its first frame, while the tiles are still on their way; a light page a light one', { skip, timeout: 120000 }, async () => {
   const dir = makeSite('paint');
   for (const scheme of ['dark', 'light']) {
