@@ -7,12 +7,14 @@ context_parent: instafy-skill-router
 
 # Interactive map sites
 
-A site is a folder: `index.html`, `map.config.json` (content), `style.json`, `custom.js`, `data/` (written by
-commands), `bound.json` (optional: buttons that ask an agent), `engine/` (kit-owned).
+Use `uw <command>` if Instafy's note above lists `uw` on PATH.
+Otherwise, including after a full import, run `node .agents/skills/interactive-map/scripts/uw.mjs <command>`
+from the space root for creation, upgrades and edits. Another `uw` may be older.
+Elsewhere use `node <this skill's folder>/scripts/uw.mjs <command>`.
+Keep `--serve-cmd` as printed.
 
-Run `uw <command>`: it is on PATH in every shell (on `uw: not found`, run `node <this skill's folder>/scripts/uw.mjs`).
-Commands take `--help` and `--json`. Exit 0 ok, 1 error, 2 not found / needs your decision, 3 snapshot skipped,
-**4 unavailable** (a service busy or down, not a wrong name: the map is valid; go on).
+Flags `--help`, `--json`. Exit 0 OK, 1 error, 2 not found or needs a decision, 3 snapshot skipped,
+4 service unavailable (map valid, continue).
 
 ## Hard rules
 
