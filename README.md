@@ -83,6 +83,25 @@ removed layers and temporary layers. A location fix or participation in follow m
 viewer, including soft reloads when session storage is available. The host should also stop accepting updates in
 those cases and keep viewer addresses, URL fragments and session IDs out of saved views.
 
+### Pointing to a place in chat
+
+A supporting host can let someone click a map feature or a Places row and then say “rename this.” The map
+advertises `map-selection` in `layout-ack`. To opt in for this document, include `selection: true` in the
+`map-resume` message above. The map sends the layout parent
+`{source: "instafy-map", v: 1, type: "map-selection", payload: {session, selection}}` at its exact origin.
+
+- A verified pick carries `layerId`, `featureId`, `configBlobOid` and `layerBlobOid`. These Git object IDs
+  describe the bytes loaded by the viewer. An embedded layer uses the configuration's object ID for both.
+- A pick without a unique, stable `properties.id` or usable source gives `{state: "reselect"}`.
+  Supported sources are GeoJSON feature collections embedded in the configuration or local JSON or GeoJSON
+  files under `data/`. Each file can be up to 1 MiB and the map can declare up to 24 layers.
+- A clear, a dropped pin, a programmatic selection, location use or follow mode clears a prior chat target
+  with `null`. This channel never carries coordinates, names, arbitrary feature properties or viewer addresses.
+
+The host must verify the frame, origin and document session, then match the configuration and layer to one
+authorized workspace revision before using the pick. Check again before editing. If it changed, ask for a
+fresh selection. The general `select` and `pin` events also fire during scripted navigation and opening a link.
+
 ### Commands
 
 | Group | Commands |

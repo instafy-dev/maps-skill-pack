@@ -6,6 +6,7 @@
 // Offline: no services, no browser.
 // Run: node --test map-pack/tests/*.test.mjs
 import { test, after } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -213,6 +214,81 @@ test('one restore per ready document, only after an exact parent layout and only
   link.changed();
   const view = { ...VIEW, camera: [1, 2, 15, 35, 12] };
   assert.deepEqual(sent, [[{ source: 'instafy-map', v: 1, type: 'map-view', payload: { session: RESUME.session, view } }, 'https://studio.example']]);
+});
+
+// A row that already passed the gesture check. first-view-browser tests that check with real clicks.
+function picked({ ids = ['bookshop'], path, layerId = 'sights', version = 2, extra = [], size = 0, selection = true } = {}) {
+  const { win, link, sent } = privateMap();
+  const data = { type: 'FeatureCollection', features: ids.map(id => ({
+    type: 'Feature', properties: { id, name: 'Never forward this label' }, geometry: { type: 'Point', coordinates: [1, 2] },
+  })) };
+  const layer = { id: layerId, type: 'points', data: path ?? data };
+  const config = { version, layers: [layer, ...extra] };
+  const bytes = x => Buffer.from(JSON.stringify(x) + ' '.repeat(size));
+  const file = bytes(data), cfg = path ? Buffer.from(JSON.stringify(config)) : bytes(config);
+  const hash = b => createHash('sha1').update('blob ' + b.length + '\0').update(b).digest('hex');
+  const channel = link.selection;
+  channel.config(config, cfg);
+  if (path) channel.layer(layer, data, file);
+  win.__uwReady = true;
+  win.post(LAYOUT);
+  win.post({ ...RESUME, view: null, selection });
+  const [feature] = data.features;
+  channel.current = { layerId, feature };
+  return { link, channel, feature, sent, configBlobOid: hash(cfg), layerBlobOid: hash(path ? file : cfg) };
+}
+
+test('a chat pick contains only the stable feature and exact Git files, scoped to the opted-in parent', async () => {
+  for (const path of [undefined, './data/old-town/walk.json', 'data/pins.geojson']) {
+    const { channel, feature, sent, configBlobOid, layerBlobOid } = picked({ ids: [0], path });
+    feature.properties.id = '0';
+    await channel.flush();
+    assert.deepEqual(sent, [[{ source: 'instafy-map', v: 1, type: 'map-selection', payload: {
+      session: RESUME.session, selection: { layerId: 'sights', featureId: '0', configBlobOid, layerBlobOid },
+    } }, 'https://studio.example']]);
+    channel.replace(feature);
+    assert.equal(sent.at(-1)[0].payload.selection, null);
+    channel.current = { layerId: 'sights', feature };
+    await channel.flush();
+    assert.deepEqual(sent.at(-1)[0].payload.selection, { state: 'reselect' });
+  }
+});
+
+test('unsafe, missing or ambiguous map targets ask for a new pick without sending values', async () => {
+  for (const options of [
+    { ids: [12, '12'] }, { ids: ['abc', 'abc'] }, { ids: [undefined] }, { ids: [Number.MAX_SAFE_INTEGER + 1] },
+    { ids: ['../pin'] }, { ids: ['a'.repeat(97)] }, { layerId: 'bad/path' }, { extra: [{ id: 'sights' }] },
+    { extra: Array(24).fill({}) }, { version: 3 }, { path: 'data/version.json' }, { path: 'data/../../file.json' },
+    { path: 'https://private.example/data/x.json' }, { path: 'data/x.json?private' },
+    { size: 1024 * 1024 }, { path: 'data/x.json', size: 1024 * 1024 },
+  ]) {
+    const { channel, feature, sent } = picked(options);
+    feature.properties.id ??= 'sights-1';
+    await channel.flush();
+    assert.deepEqual(sent[0][0].payload.selection, { state: 'reselect' }, JSON.stringify(options));
+  }
+});
+
+test('no selection without opt-in, after follow or location, or after a clear during hashing', async () => {
+  for (const selection of [false, 'true', null]) {
+    const { channel, sent } = picked({ selection });
+    await channel.flush();
+    assert.deepEqual(sent, []);
+  }
+  for (const reason of ['clear', 'block', 'replace']) {
+    const { link, channel, feature, sent } = picked();
+    const pending = channel.flush();
+    if (reason === 'clear') channel.clear();
+    if (reason === 'block') link.block();
+    if (reason === 'replace') channel.replace(feature);
+    await pending;
+    assert.deepEqual(sent, []);
+  }
+  const { link, channel, sent } = picked();
+  await channel.flush();
+  link.block();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1][0].payload.selection, null);
 });
 
 test('one buffered view retains the final camera and a stable subset of 24 explicit overrides', () => {

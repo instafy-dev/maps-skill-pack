@@ -9,6 +9,9 @@ All notable changes to this pack. Versions follow [semantic versioning](https://
   when the same chat reopens in the same browser tab. A shared link or a change you make while the map opens
   takes priority. The viewer stops saving changes after using location or follow mode. Existing maps can pick up
   the new engine with `uw upgrade`.
+- **Point to a place in chat.** A supporting Studio viewer can use a click on the map or in Places to identify
+  the feature and the exact map files you saw. An ambiguous pick asks for a fresh selection. Dropping a pin
+  clears the chat target without passing its location to chat.
 
 ## 0.1.43 (2026-12-11)
 

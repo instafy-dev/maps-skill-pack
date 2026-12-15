@@ -1,4 +1,6 @@
 // One private view for the embedding parent. Never forward a link, feature, position or follow payload.
+import { MapSelection } from './selection.js';
+
 const SESSION = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const LIMITS = [[-180, 180], [-90, 90], [0, 24], [-180, 180], [0, 85]];
 const PRIVATE = 'uw:map-resume-disabled';
@@ -26,6 +28,7 @@ export function layerKeys(layers) {
 export class MapResume {
   constructor(E, win) {
     this.E = E; this.win = win;
+    this.selection = new MapSelection(this);
     this.linked = !!win.location.hash;
     this.overrides = new Set();
     // A soft reload keeps the hash (including a possibly offset location) and the viewer origin.
@@ -34,10 +37,11 @@ export class MapResume {
   }
   block() {
     if (this.blocked) return;
+    this.selection.clear();
     this.blocked = true;
     if (this.win.parent !== this.win) try { this.win.sessionStorage.setItem(PRIVATE, '1'); } catch { /* storage disabled */ }
   }
-  start({ session, view }, origin) {
+  start({ session, view, selection }, origin) {
     const E = this.E;
     if (this.blocked || this.session || !this.win.__uwReady || !E.booted || typeof session !== 'string' ||
         !SESSION.test(session) || (view !== null && !validView(view))) return false;
@@ -56,6 +60,7 @@ export class MapResume {
     }
     this.origin = origin;
     this.session = session;
+    if (selection === true) { this.selection.enabled = true; this.selection.flush(); }
     // Send one current view for changes made during the host's checks. Never echo the restore itself.
     if (pending) this.changed();
     else this.last = JSON.stringify(this.snapshot());

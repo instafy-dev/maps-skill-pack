@@ -465,7 +465,7 @@ export class UI {
           it.price ? h('span.uw-chip.uw-chip-price', it.price) : null,
           it.vote ? h('span.uw-chip.uw-chip-' + it.vote.kind, it.vote.text) : null);
         if (it.dim) row.classList.add('is-dim');
-        row.addEventListener('click', () => this.ctx.select(it.layer, it.id, { from: 'list' }));
+        row.addEventListener('click', (e) => this.ctx.select(it.layer, it.id, { from: 'list' }, e));
         if (it.menu?.length) {
           const more = h('button.uw-iconbtn.uw-row-more', { type: 'button', 'aria-label': `More for ${it.name}` }, svg('more'));
           more.addEventListener('click', (e) => { e.stopPropagation(); this.actionSheet(it.name, it.menu); });
@@ -547,7 +547,7 @@ export class UI {
         // a stop on the map is a real button (its name and note) that shows it; its links sit beside it, never inside
         const name = [h('span.uw-item-t', stripEmoji(it.text || info?.name || '')), note];
         const go = info ? h('button.uw-item-go', { type: 'button' }, ...name) : null;
-        if (go) go.onclick = () => this.ctx.select(it.ref.layer, it.ref.id, { from: 'plan', keepDay: true });
+        if (go) go.onclick = (e) => this.ctx.select(it.ref.layer, it.ref.id, { from: 'plan', keepDay: true }, e);
         const body = h('span.uw-item-b', ...(go ? [go] : name));
         const li = h('li.uw-item', body);
         // what is not checked about this stop, in the pages' words: "Not checked · which trails are open · where to check ↗"
@@ -656,7 +656,7 @@ export class UI {
           h('span.uw-bar-track', h('span.uw-bar-fill', { style: { width: `${Math.round(r.len * 100)}%`, background: r.color } })),
           h('span.uw-bar-val', fmtMetric(v, m)), best ? bestMark(m.better === 'lower' ? (/min|walk|dist|_m$|km/i.test(m.key) ? 'Closest' : 'Lowest') : 'Highest') : null);
         if (best) row.classList.add('is-best');
-        row.onclick = () => this.ctx.select(model.layer, it.id, { from: 'compare' });
+        row.onclick = (e) => this.ctx.select(model.layer, it.id, { from: 'compare' }, e);
         block.append(row);
       }
       p.append(block);
@@ -724,7 +724,7 @@ export class UI {
       for (const n of model.nearby) {
         const r = h('button.uw-row', { type: 'button' }, this.badge(n.emoji, n.color, 34),
           h('span.uw-row-main', h('span.uw-row-title', n.name), h('span.uw-row-sub', n.sub)));
-        r.onclick = () => this.ctx.select(n.layer, n.id, { from: 'nearby' });
+        r.onclick = (e) => this.ctx.select(n.layer, n.id, { from: 'nearby' }, e);
         c.append(r);
       }
     }
@@ -818,7 +818,7 @@ export class UI {
         l.letter ? this.letterChip(l.letter, l.color, 26) : l.dayChip ? h('span.uw-daychip', { 'aria-hidden': 'true' }, l.dayChip) : null,
         h('span.uw-vline-t', ...body(l)));
       if (l.dayChip) b.setAttribute('aria-label', `Day ${l.day + 1}: ${l.text}`);
-      b.addEventListener('click', (e) => { e.stopPropagation(); onPick?.(l); });
+      b.addEventListener('click', (e) => { e.stopPropagation(); onPick?.(l, e); });
       return b;
     };
     if (head?.text) this.verdictEl.append(h('p.uw-vhead', head.text));
@@ -1167,7 +1167,7 @@ export class UI {
       c.append(h('div.uw-group', 'Nearby'));
       for (const n of m.nearby) {
         const r = h('button.uw-row', { type: 'button' }, this.badge(n.emoji, n.color, 34), h('span.uw-row-main', h('span.uw-row-title', n.name), h('span.uw-row-sub', n.sub)));
-        r.onclick = () => this.ctx.select(n.layer, n.id, { from: 'nearby' });
+        r.onclick = (e) => this.ctx.select(n.layer, n.id, { from: 'nearby' }, e);
         c.append(r);
       }
     }
@@ -1226,7 +1226,7 @@ export class UI {
     const headRow = h('div.uw-cmp-cols');
     for (const col of m.cols) {
       const b = h('button.uw-cmp-col', { type: 'button', 'aria-label': `Show ${col.name}` }, col.letter ? this.letterChip(col.letter, col.color, 30) : this.badge(col.emoji, col.color, 30), h('span.uw-cmp-name', col.short));
-      b.onclick = () => this.ctx.select(col.layer, col.id, { from: 'compare' });
+      b.onclick = (e) => this.ctx.select(col.layer, col.id, { from: 'compare' }, e);
       headRow.append(b);
     }
     grid.append(headRow);

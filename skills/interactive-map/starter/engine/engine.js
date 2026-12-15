@@ -493,7 +493,8 @@ function clearSelState() {
   if (L) E.map.setGlobalStateProperty('sel_' + L.id, null);
 }
 
-function select(layerId, id, o = {}) {
+// Only UI handlers pass an actual event. The public uw.select options cannot mark a pick as a gesture.
+function select(layerId, id, o = {}, event) {
   const L = E.layers.byId.get(layerId);
   id = id == null ? id : String(id);
   const f = L?.byFid.get(id);
@@ -518,6 +519,7 @@ function select(layerId, id, o = {}) {
   const area = L.type === 'points' && o.fly !== false ? findWalk(L, f).area : null;
   if (o.fly === false) { /* keep camera */ } else if (area) flyTo(bbox(area.feature.geometry), { maxZoom: 16, extra: 8 });
   else if (o.from === 'map') { if (c) reveal(c); } else flyTo({ layer: L.id, id }, { zoom: L.type === 'points' ? 15.5 : undefined });
+  resume.selection.pick(L.id, f, event);
   E.emit('select', selectPayload(L, f, E.config.basemap?.labels || 'en', id));
   writeHash();
   updateAir();
@@ -525,6 +527,7 @@ function select(layerId, id, o = {}) {
   return true;
 }
 function clearSelection(o = {}) {
+  resume.selection.clear();
   const had = E.sel || E.pin;
   clearSelState();
   E.sel = null; cancelAnimationFrame(pulseRaf);
@@ -724,6 +727,7 @@ function showCellCard(L, f, lnglat, o = {}) {
 // ---------------- pin (long-press / right-click) ----------------
 let pinMarker = null;
 function dropPin(lnglat) {
+  resume.selection.clear();
   if (lnglat && !Array.isArray(lnglat)) lnglat = [lnglat.lng, lnglat.lat];
   lnglat = lnglat.map(round6);
   stopWalk();
@@ -1288,7 +1292,7 @@ function bindMap() {
     }
     if (!best) return;
     const { f, info } = best;
-    if (info.kind === 'reveal') { if (f.properties._layer && f.properties.id != null) select(f.properties._layer, f.properties.id, { from: 'map' }); return; }
+    if (info.kind === 'reveal') { if (f.properties._layer && f.properties.id != null) select(f.properties._layer, f.properties.id, { from: 'map' }, e.originalEvent); return; }
     if (info.kind === 'cluster') {
       map.getSource(f.source).getClusterExpansionZoom(f.properties.cluster_id).then((z) => {
         // never more than 3 levels in one tap: a 2-café cluster used to jump from z11 to z16
@@ -1299,7 +1303,7 @@ function bindMap() {
     }
     const id = f.properties.id;
     if (id == null) return;
-    select(info.layer.id, id, { from: 'map' });
+    select(info.layer.id, id, { from: 'map' }, e.originalEvent);
   });
   map.on('contextmenu', (e) => { e.preventDefault?.(); if (performance.now() - lastLong < 900) return; lastLong = performance.now(); dropPin(e.lngLat); });
   // long-press on touch
@@ -1464,11 +1468,14 @@ async function fetchText(url) {
 async function sha256(text) {
   try { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)); return 'sha256:' + [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join(''); } catch { return null; }
 }
-async function fetchJSON(url) {
+async function fetchJSON(url, layer) {
   const r = await fetch(url, { cache: 'no-cache' });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const text = await r.text();
-  try { return JSON.parse(text); } catch (e) { throw new Error('invalid JSON: ' + e.message); }
+  const bytes = await r.arrayBuffer();
+  let data;
+  try { data = JSON.parse(new TextDecoder().decode(bytes)); } catch (e) { throw new Error('invalid JSON: ' + e.message); }
+  if (layer) resume.selection.layer(layer, data, bytes);
+  return data;
 }
 async function addLayer(def, preloaded) {
   if (!def || !def.id || !def.type) throw new Error('addLayer needs { id, type, data }');
@@ -1571,9 +1578,10 @@ async function boot() {
     // `uw host` marks its responses; only then is __uw/health worth asking (a 404 there is noise on static hosts)
     hostHint = !!r.headers.get('x-uw-host');
     hostBound = hostHint && r.headers.get('x-uw-bound') === '1';
-    const text = await r.text();
-    try { config = JSON.parse(text); } catch (e) { throw new Error('invalid JSON: ' + e.message); }
+    const bytes = await r.arrayBuffer();
+    try { config = JSON.parse(new TextDecoder().decode(bytes)); } catch (e) { throw new Error('invalid JSON: ' + e.message); }
     if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('not a JSON object');
+    resume.selection.config(config, bytes);
   }
   catch (e) { E.error("couldn't load map.config.json: " + e.message); ui.fatal("This map couldn't load its settings", `map.config.json: ${e.message}`); return; }
   E.config = config;
@@ -1657,7 +1665,7 @@ async function boot() {
   });
   map.on('styleimagemissing', (e) => { try { handleMissing(map, e.id); } catch (err) { console.warn('[map] image', e.id, err.message); } });
 
-  const dataPromises = (config.layers || []).map((d) => (typeof d?.data === 'string' ? fetchJSON(d.data).catch((e) => e) : Promise.resolve(d?.data)));
+  const dataPromises = (config.layers || []).map((d) => (typeof d?.data === 'string' ? fetchJSON(d.data, d).catch((e) => e) : Promise.resolve(d?.data)));
   const airPromise = config.air?.enabled !== false && config.air?.data ? fetchJSON(config.air.data).catch((e) => e) : null;
 
   await new Promise((res) => { if (map.loaded()) res(); else map.once('load', res); });
@@ -2006,10 +2014,10 @@ function renderVerdict() {
   const persona = Q.personaLine();
   const head = Q.verdictHead();
   E.verdict = { lines, persona, head };
-  E.ui.renderVerdict(lines, persona, (l) => {
+  E.ui.renderVerdict(lines, persona, (l, event) => {
     // a day line opens that day: the Plan tab at half height, the map framing the day above it
     if (l.day != null) { E.ui.openSheet('plan'); E.ui.setSnap('half'); setDay(l.day); return; }
-    const [layer, id] = splitRef(l.ref); if (layer) select(layer, id, { from: 'verdict' });
+    const [layer, id] = splitRef(l.ref); if (layer) select(layer, id, { from: 'verdict' }, event);
   }, head);
   const key = JSON.stringify(lines.map((l) => [l.ref, l.text]));
   if (key !== lastVerdict) { lastVerdict = key; emitVerdict(lines.map((l) => ({ ref: l.ref, letter: l.letter, text: l.text, cites: l.cites, facts: l.facts?.map((f) => ({ text: f.text, basis: f.basis, key: f.key, ...(f.partial ? { partial: f.partial } : {}) })), ...(l.caveats?.length ? { caveats: l.caveats } : {}) }))); }
@@ -2264,7 +2272,7 @@ function addItemFeatures(lay, feats) {
       const p = f.properties, old = L.byFid.get(p.id);
       const emoji = L.emoji || p.emoji, color = (typeof p.color === 'string' && p.color) || L.color;
       p._icon = ensureIcon(E.map, emoji, color, L.size); p._emoji = emoji || ''; p._color = color;
-      if (old) Object.assign(old, f); else { L.data.features.push(f); }
+      if (old) { resume.selection.replace(old); Object.assign(old, f); } else { L.data.features.push(f); }
       L.byFid.set(p.id, old || f);
     }
     if (L.all && L.all !== L.data) L.all.features = [...L.data.features];

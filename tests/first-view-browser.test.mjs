@@ -18,6 +18,7 @@
 // Needs Playwright (UW_PLAYWRIGHT=/path/to/playwright, optionally UW_BROWSER_CHANNEL=chrome); skipped without it.
 // Run: UW_PLAYWRIGHT=… node --test tests/first-view-browser.test.mjs
 import { test, after } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -160,6 +161,91 @@ async function pixel(page, x, y) {
   }, png);
 }
 const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+// Tiles may already be available while the marker has yet to reach the next rendered frame.
+async function renderedPoint(frame, coordinates, id) {
+  const point = await frame.waitForFunction(([ll, id]) => {
+    const map = uw.map, { x, y } = map.project(ll);
+    if (!map.isMoving() && map.queryRenderedFeatures([x, y]).some(f => f.properties?.id === id)) return { x, y };
+  }, [coordinates, id]);
+  return point.jsonValue();
+}
+
+test('only a real map or list click selects the exact loaded feature for the chat', { skip, timeout: 120000 }, async () => {
+  const dir = makeSite('picks');
+  const file = path.join(dir, 'data/stops.geojson');
+  // Keep the file bytes distinct from a reserialisation, even after the map normalises its feature.
+  fs.writeFileSync(file, '\uFEFF' + fs.readFileSync(file, 'utf8') + '\r\n');
+  const blob = f => {
+    const bytes = fs.readFileSync(f);
+    return createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+  };
+  const configBlobOid = blob(path.join(dir, 'map.config.json')), layerBlobOid = blob(file);
+  const { page, frame, errors, release, layout } = await openHosted(dir, { reducedMotion: 'reduce' }, { w: 1050, h: 700 });
+  release();
+  await layout('light');
+  await frame.waitForFunction(() => window.__uwReady && !uw.map.isMoving());
+  await page.waitForFunction(() => window.__msgs.some(m => m.type === 'layout-ack' && m.payload.supports.includes('map-selection')));
+  const session = await page.evaluate(() => crypto.randomUUID());
+  const reports = () => page.evaluate(() => window.__msgs.filter(m => m.type === 'map-selection'));
+  const wait = n => page.waitForFunction(n => window.__msgs.filter(m => m.type === 'map-selection').length >= n, n);
+  const row = frame.locator('.uw-row[data-layer="sights"][data-id="sight"]');
+  await row.click();
+  assert.deepEqual(await reports(), [], 'no opt-in yet');
+  await page.evaluate(([origin, session]) => document.getElementById('f').contentWindow.postMessage({
+    source: 'instafy-host', type: 'map-resume', v: 1, session, view: null, selection: true,
+  }, origin), [new URL(frame.url()).origin, session]);
+  await wait(1);
+  const message = selection => ({ source: 'instafy-map', type: 'map-selection', v: 1, payload: { session, selection } });
+  const sight = message({ layerId: 'sights', featureId: 'sight', configBlobOid, layerBlobOid: blob(path.join(dir, 'data/sights.geojson')) });
+  assert.deepEqual(await reports(), [sight]);
+  await frame.evaluate(() => uw.select('stays', 'base', { from: 'map', isTrusted: true }));
+  await wait(2);
+  await frame.evaluate(() => {
+    uw.clearSelection();
+    document.querySelector('.uw-row[data-layer="sights"]').click();
+    uw.clearSelection();
+    uw.map.jumpTo({ center: [-8.6109, 41.1496], zoom: 16 });
+  });
+  // Changing the file on disk after opening cannot give the old rendered point the new file's identity.
+  fs.appendFileSync(file, ' ');
+  const position = await renderedPoint(frame, PLACES.stop, 'stop');
+  await frame.locator('.maplibregl-canvas').click({ position });
+  await frame.waitForFunction(() => uw.state.selected?.id === 'stop');
+  await wait(3);
+  assert.deepEqual(await reports(), [sight, message(null), message({ layerId: 'stops', featureId: 'stop', configBlobOid, layerBlobOid })]);
+  await frame.evaluate(() => uw.dropPin([-8.6, 41.15]));
+  await wait(4);
+  assert.deepEqual((await reports()).at(-1), message(null), 'the pin only clears, without sending coordinates');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('a touch pick with duplicate IDs asks for a new selection, then clears on Escape', { skip, timeout: 120000 }, async () => {
+  const dir = makeSite('touch-pick');
+  const points = [pt('same', PLACES.stop, { name: 'First' }), pt('same', CENTRE, { name: 'Second' })];
+  fs.writeFileSync(path.join(dir, 'data/stops.geojson'), JSON.stringify({ type: 'FeatureCollection', features: points }));
+  const size = { width: 390, height: 800 };
+  const { page, frame, errors, release, layout } = await openHosted(dir,
+    { viewport: size, isMobile: true, hasTouch: true, reducedMotion: 'reduce' }, { w: size.width, h: size.height });
+  release();
+  await layout('light');
+  await frame.waitForFunction(() => window.__uwReady);
+  await page.evaluate(origin => document.getElementById('f').contentWindow.postMessage({
+    source: 'instafy-host', type: 'map-resume', v: 1, session: crypto.randomUUID(), view: null, selection: true,
+  }, origin), new URL(frame.url()).origin);
+  await frame.evaluate(ll => { uw.map.jumpTo({ center: ll, zoom: 16 }); }, PLACES.stop);
+  const position = await renderedPoint(frame, PLACES.stop, 'same');
+  await frame.locator('.maplibregl-canvas').tap({ position });
+  await frame.waitForFunction(() => uw.state.selected?.id === 'same');
+  await page.waitForFunction(() => window.__msgs.some(m => m.type === 'map-selection'));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.__msgs.some(m => m.type === 'map-selection' && m.payload.selection === null));
+  assert.deepEqual(await page.evaluate(() => window.__msgs.filter(m => m.type === 'map-selection').map(m => m.payload.selection)),
+    [{ state: 'reselect' }, null]);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
 
 test('a fresh viewer resumes the private camera and layer toggles, then stops sending after location or follow', { skip, timeout: 120000 }, async () => {
   const dir = makeSite('resume');
