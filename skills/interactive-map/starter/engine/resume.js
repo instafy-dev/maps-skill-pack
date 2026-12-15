@@ -41,7 +41,7 @@ export class MapResume {
     this.blocked = true;
     if (this.win.parent !== this.win) try { this.win.sessionStorage.setItem(PRIVATE, '1'); } catch { /* storage disabled */ }
   }
-  start({ session, view, selection }, origin) {
+  start({ session, view, selection, confirmSelection }, origin) {
     const E = this.E;
     if (this.blocked || this.session || !this.win.__uwReady || !E.booted || typeof session !== 'string' ||
         !SESSION.test(session) || (view !== null && !validView(view))) return false;
@@ -60,7 +60,7 @@ export class MapResume {
     }
     this.origin = origin;
     this.session = session;
-    if (selection === true) { this.selection.enabled = true; this.selection.flush(); }
+    if (selection === true) this.selection.enable(confirmSelection === true);
     // Send one current view for changes made during the host's checks. Never echo the restore itself.
     if (pending) this.changed();
     else this.last = JSON.stringify(this.snapshot());

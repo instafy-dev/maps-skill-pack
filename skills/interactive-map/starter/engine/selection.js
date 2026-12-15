@@ -66,12 +66,38 @@ export class MapSelection {
     const previous = this.current;
     this.current = null;
     if (previous?.sent) this.send(null);
+    else if (this.enabled && previous?.restored) this.send(null, 'map-selection-confirm');
   }
   pick(layerId, feature, event) {
     this.clear();
     if (this.resume.blocked || !(event instanceof Event) || !event.isTrusted ||
         !['click', 'pointerup', 'touchend'].includes(event.type)) return;
     this.current = { layerId, feature };
+    this.flush();
+  }
+  // A soft reload can confirm an earlier gesture, never supply a new one. Use the actual
+  // card and loaded feature. Only Studio holds the original proof to compare against.
+  openFeature() {
+    const { sel, ui, layers } = this.resume.E, card = ui?.card;
+    if (!sel || !card || ui.panels.card?.hidden !== false || card.layer !== sel.layer || String(card.id) !== sel.id) return;
+    return layers.byId.get(sel.layer)?.byFid.get(sel.id);
+  }
+  reloading() {
+    const { win, session, origin, blocked } = this.resume;
+    if (blocked || !this.current?.verified || this.current.feature !== this.openFeature()) return false;
+    win.parent.postMessage({ source: 'instafy-map', v: 1, type: 'map-selection-reloading', payload: { session } }, origin);
+    return true;
+  }
+  restored() {
+    const feature = this.openFeature();
+    if (feature && !this.current && !this.resume.blocked) {
+      this.current = { layerId: this.resume.E.sel.layer, feature, restored: true };
+    }
+  }
+  enable(confirm) {
+    this.enabled = true;
+    if (!confirm && this.current?.restored) this.current = null;
+    if (confirm && !this.current?.restored) this.send(null, 'map-selection-confirm');
     this.flush();
   }
   async flush() {
@@ -83,11 +109,16 @@ export class MapSelection {
     if (this.resume.blocked || this.current !== pending) return;
     const valid = configBlobOid && layerBlobOid && entry.layerId === layerId &&
       entry.featureId === String(feature.properties.id);
-    this.send(valid ? { layerId, featureId: entry.featureId, configBlobOid, layerBlobOid } : RESELECT);
+    const proof = valid ? { layerId, featureId: entry.featureId, configBlobOid, layerBlobOid } : null;
+    if (pending.restored) {
+      if (!proof || this.openFeature() !== feature) return this.clear();
+      this.send(proof, 'map-selection-confirm');
+    } else this.send(proof ?? RESELECT);
     pending.sent = true;
+    pending.verified = !!proof;
   }
-  send(selection) {
+  send(selection, type = 'map-selection') {
     const { win, session, origin } = this.resume;
-    win.parent.postMessage({ source: 'instafy-map', v: 1, type: 'map-selection', payload: { session, selection } }, origin);
+    win.parent.postMessage({ source: 'instafy-map', v: 1, type, payload: { session, selection } }, origin);
   }
 }

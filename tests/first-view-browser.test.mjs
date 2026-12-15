@@ -221,6 +221,70 @@ test('only a real map or list click selects the exact loaded feature for the cha
   await page.close();
 });
 
+test('a live reload confirms only the open picked card with freshly loaded bytes and a new session', { skip, timeout: 120000 }, async () => {
+  const dir = makeSite('live-pick');
+  const { page, frame, errors, release, layout } = await openHosted(dir, { reducedMotion: 'reduce' }, { w: 1050, h: 700 });
+  release();
+  const origin = new URL(frame.url()).origin;
+  const messages = () => page.evaluate(() => window.__msgs.filter(m => m.type?.startsWith('map-selection')));
+  const wait = n => page.waitForFunction(n => window.__msgs.filter(m => m.type?.startsWith('map-selection')).length >= n, n);
+  const start = async confirmSelection => {
+    await frame.waitForFunction(() => window.__uwReady && !uw.map.isMoving());
+    await layout('light');
+    await page.waitForFunction(() => window.__msgs.some(m => m.type === 'layout-ack' && m.payload.supports.includes('map-selection-confirm')));
+    const session = crypto.randomUUID();
+    await page.evaluate(({ origin, session, confirmSelection }) => document.getElementById('f').contentWindow.postMessage({
+      source: 'instafy-host', type: 'map-resume', v: 1, session, view: null, selection: true, confirmSelection,
+    }, origin), { origin, session, confirmSelection });
+    return session;
+  };
+  const reload = async () => {
+    const previous = await frame.evaluate(() => {
+      uw.reload();
+      const state = JSON.parse(sessionStorage.getItem('uw:reload:' + location.pathname));
+      return { time: performance.timeOrigin, state };
+    });
+    assert.deepEqual(Object.keys(previous.state).sort(), ['at', 'card', 'note', 'picked', 'snap', 'tab']);
+    await frame.waitForFunction(t => performance.timeOrigin !== t && window.__uwReady, previous.time);
+    return previous.state;
+  };
+  let session = await start(false);
+  await frame.locator('.uw-row[data-layer="sights"][data-id="sight"]').click();
+  await wait(1);
+  const initial = (await messages())[0].payload.selection;
+  assert.equal(initial.featureId, 'sight');
+  for (const [i, layer] of ['stops', 'sights'].entries()) {
+    fs.appendFileSync(path.join(dir, 'data', layer + '.geojson'), ' ');
+    const state = await reload();
+    assert.equal(state.picked, true);
+    const announcement = (await messages()).at(-1);
+    assert.equal(announcement.type, 'map-selection-reloading');
+    assert.deepEqual(announcement.payload, { session });
+    session = await start(true);
+    await wait(3 + 2 * i);
+    const confirmation = (await messages()).at(-1);
+    assert.equal(confirmation.type, 'map-selection-confirm');
+    assert.equal(confirmation.payload.session, session);
+    const bytes = fs.readFileSync(path.join(dir, 'data/sights.geojson'));
+    const layerBlobOid = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+    assert.deepEqual(confirmation.payload.selection, { ...initial, layerBlobOid });
+    assert.equal(layerBlobOid === initial.layerBlobOid, i === 0);
+  }
+  // A scripted choice invalidates the restored target and cannot renew it on another reload.
+  await frame.evaluate(() => uw.select('stays', 'base'));
+  await wait(6);
+  assert.equal((await messages()).at(-1).payload.selection, null);
+  assert.equal((await reload()).picked, false);
+  session = await start(true);
+  await wait(7);
+  const reports = await messages();
+  assert.deepEqual(reports.at(-1).payload, { session, selection: null });
+  assert.deepEqual(reports.map(m => m.type), ['map-selection', 'map-selection-reloading', 'map-selection-confirm',
+    'map-selection-reloading', 'map-selection-confirm', 'map-selection', 'map-selection-confirm']);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test('a touch pick with duplicate IDs asks for a new selection, then clears on Escape', { skip, timeout: 120000 }, async () => {
   const dir = makeSite('touch-pick');
   const points = [pt('same', PLACES.stop, { name: 'First' }), pt('same', CENTRE, { name: 'Second' })];

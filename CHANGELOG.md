@@ -5,6 +5,9 @@ All notable changes to this pack. Versions follow [semantic versioning](https://
 
 ## 0.1.44 (unreleased)
 
+- **Keep the same place selected after a live update.** A supporting Studio viewer can recheck an open place
+  card against the original tap when another layer changes. The map sends fresh file identities for that check.
+
 - **Use the map kit you imported.** The guide and CLI now show how to create and upgrade maps from a full
   import when Instafy's built-in `uw` points to another version.
 

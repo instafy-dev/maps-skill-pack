@@ -1813,14 +1813,15 @@ async function boot() {
   }
 
   // a shared link's selection / day / pin is applied after custom.js, so its card shows what custom.js added
+  let reopened = false;
   try {
     if (E.layers) {
       if (hash.d != null && config.plan?.days?.length) { setDay(hash.d - 1, { fly: !hash.at }); ui.showTab('plan', false); }
-      if (hash.s) { const i = hash.s.indexOf(':'); if (i > 0) select(hash.s.slice(0, i), hash.s.slice(i + 1), { fly: !hash.at }); }
+      if (hash.s) { const i = hash.s.indexOf(':'); if (i > 0) reopened = select(hash.s.slice(0, i), hash.s.slice(i + 1), { fly: !hash.at }); }
       else if (hash.p && hash.p.length === 2 && hash.p.every(isFinite)) dropPin(hash.p);
     }
   } catch (e) { E.error('restoring the shared link failed: ' + e.message, e); }
-  restoreAfterReload();
+  restoreAfterReload(reopened);
 
   let done = false;
   const ready = () => { if (done) return; done = true; fadeBack(); window.__uwReady = true; document.documentElement.dataset.uwReady = '1'; document.documentElement.setAttribute('data-instafy-ready', 'true'); E.emit('ready', { title: config.title || '' }); navStart(); follow.start(); };
@@ -2580,16 +2581,18 @@ let reloading = false;
 function softReload(a = {}) {
   if (reloading) return;
   reloading = true;
+  const picked = resume.selection.reloading(), card = !!E.ui?.card;
   try { writeHash.flush(); } catch { /* */ }
-  stashReload(window, { snap: E.ui?.snap || null, tab: E.ui?.tab || null, card: !!E.ui?.card, note: reloadNote(a) });
+  stashReload(window, { snap: E.ui?.snap || null, tab: E.ui?.tab || null, card, picked, note: reloadNote(a) });
   setTimeout(() => location.reload(), 120);
 }
-function restoreAfterReload() {
+function restoreAfterReload(reopened) {
   const s = takeReload(window); if (!s) return;
   try {
     // the hash holds the selection, not whether its card was open: a day of the Plan selects its base with no card, and
     // that card came back over the Plan after each reload. A card that was closed stays closed; the selection stays
     if (s.card === false && E.ui.card) E.ui.hideCard();
+    if (reopened && s.card === true && s.picked === true) resume.selection.restored();
     if (typeof s.tab === 'string' && s.tab !== 'card' && !E.ui.card && E.ui.panels[s.tab]) E.ui.showTab(s.tab, false);
     if (!E.ui.side && ['peek', 'half', 'full'].includes(s.snap) && !E.ui.card) E.ui.setSnap(s.snap, false);
   } catch { /* the tab is gone after the change */ }
