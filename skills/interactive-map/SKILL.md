@@ -97,10 +97,8 @@ send its address).
 
 ## Config and later changes
 
-- **The message names an open surface** (the prompt's "Open surface" block): edit that site in place (never a new
-  site or card), `uw validate <site>`, then step 9. Same after any later change to a site someone may have open.
-  For a verified `mapSelection`, check the files and revision as instructed. To rename the selected place, use
-  `uw set <site> <layerId>:<featureId> --name "<new name>"`. If the selection is stale or ambiguous, ask for a new tap.
+- Edit the “Open surface” site in place. Keep its card. After edits run `uw validate <site>`, then step 9.
+  Check `mapSelection` files, revision and IDs first. If stale or unclear, ask for a new tap.
   Trips: `reference/itinerary.md` "Later changes to a trip"; a day's note: `uw set <site> plan:day1 --note "…"`.
 - With a question, other layers become dots. If S1/S2 fail, give the busiest layer `"tier": "context"`.
 - Do things (only if planned): `bound.json` intents + `"bind": true`, its handlers (recipe 27).
