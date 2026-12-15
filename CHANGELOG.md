@@ -5,6 +5,9 @@ All notable changes to this pack. Versions follow [semantic versioning](https://
 
 ## 0.1.44 (unreleased)
 
+- **Use the map kit you imported.** The guide and CLI now show how to create and upgrade maps from a full
+  import when Instafy's built-in `uw` points to another version.
+
 - **Reopen a map where you left it.** A supporting Studio viewer can restore the camera and your layer switches
   when the same chat reopens in the same browser tab. A shared link or a change you make while the map opens
   takes priority. The viewer stops saving changes after using location or follow mode. Existing maps can pick up

@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { parseArgs, makeOut, parseLngLat, readJSON, writeJSON, exists, round6, geomBBox, UsageError, UserError } from './util.mjs';
 import { UA, LOOKUPS, lookupState } from './net.mjs';
 import { chainOf, resolveProvider } from './lookup.mjs';
-import { STARTER_DIR, ensureGitignore, openSite, loadLayer, listLayerIds, withSiteLock } from './site.mjs';
+import { SCRIPTS_DIR, STARTER_DIR, ensureGitignore, openSite, loadLayer, listLayerIds, withSiteLock } from './site.mjs';
 import { loadPlaywright, launchChromium } from './cmd-serve.mjs';
 import { parseStops, describeItems } from './expect.mjs';
 import { parseAsked, withoutStops, droppedStopsLine } from './asked.mjs';
@@ -184,10 +184,15 @@ export async function newSite(argv) {
   // working screenshots stay out of git; the three a gallery shows stay in
   ensureGitignore(dir, ['.uwcache/', 'snapshots/*', '!snapshots/mobile.png', '!snapshots/desktop.png', '!snapshots/thumb.png']);
   const rel = path.relative(process.cwd(), dir) || '.';
+  // Only a full import runs this module inside the space. The preview host still runs from the site folder.
+  const imported = '.agents/skills/interactive-map/scripts';
   const next = [
     // the card before any lookup (SKILL.md step 3): a slow lookup can then cost the map content, never its card. It
     // runs from this same folder, and serves the site from its own
     `Next, at once: its card: ${cardCommand(cfg.title, rel)}`,
+    SCRIPTS_DIR === path.resolve(imported)
+      ? `For the remaining steps, replace uw with node ${imported}/uw.mjs from the space root to keep using this import.`
+      : null,
     trip.length
       ? `Then: a trip (${describeItems(trip)}): follow reference/itinerary.md ("One base" for days in one place), not SKILL.md steps 4-8; uw validate fails until the plan has its days.`
       : `Then (SKILL.md procedure step 4): uw add-point ${rel} --layer <options> --query "<name, city>" --near <lng,lat from geocode> --id <slug>, once per option. A trip (days or nights somewhere): reference/itinerary.md instead. `

@@ -1,9 +1,9 @@
-// `uw` is a command on PATH in every shell (the manifest's `bin`), so nothing tells the agent to define a shell
-// function first: every model command runs in a fresh shell, and the agent wrote `uw() { node …; }` before every one.
+// Each model command runs in a fresh shell. Managed and imported skills must each work without a shell function.
 // Run: node --test tests/no-shell-function.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -22,11 +22,43 @@ test('SKILL.md, the recipes, the README and uw help define no uw() function', ()
   for (const [name, text] of Object.entries(texts)) assert.doesNotMatch(text, FUNCTION, `${name} still defines uw()`);
 });
 
-test('SKILL.md says to run uw from PATH, with a way to run it where a shell does not find it', () => {
+test('SKILL.md uses the managed command only when the runtime advertises it', () => {
   const md = fs.readFileSync(path.join(SKILL, 'SKILL.md'), 'utf8');
-  assert.match(md, /Run `uw <command>`: it is on PATH in every shell/);
-  assert.match(md, /`uw: not found`, run `node <this skill's folder>\/scripts\/uw\.mjs`/);
+  assert.match(md, /installation note above lists `uw` on PATH, run `uw <command>`/);
+  assert.match(md, /`node <this skill's folder>\/scripts\/uw\.mjs <command>`/);
   const description = md.match(/^description: (.*)$/m)[1];
   assert.match(description, /\(uw new <dir> \.\.\.\)/);
   assert.doesNotMatch(description, /node \.agents/);
+});
+
+test('the documented import command creates and upgrades a map even with another uw on PATH', (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'map space '));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const skill = path.join(cwd, '.agents/skills/interactive-map');
+  fs.cpSync(SKILL, skill, { recursive: true });
+  const md = fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8');
+  const entry = md.match(/full import, run `node (\.agents\/skills\/interactive-map\/scripts\/uw\.mjs) <command>`/)?.[1];
+  assert.ok(entry, 'the full import names its own CLI');
+  const bin = path.join(cwd, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'uw'), '#!/bin/sh\nexit 99\n', { mode: 0o755 });
+  const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH };
+  const site = 'sites/waterfront';
+  const run = (cmd, ...args) => JSON.parse(execFileSync(process.execPath, [entry, cmd, site, ...args, '--json'], { cwd, env, encoding: 'utf8' }));
+  const { next } = run('new', '--asked', '', '--title', 'Waterfront');
+  assert.match(next[0], /--serve-cmd "uw host \. --port \{port\}"/);
+  assert.ok(next[1].includes(`node ${entry}`));
+  const dir = path.join(cwd, site);
+  const custom = path.join(dir, 'custom.js');
+  fs.writeFileSync(custom, '// custom map behavior\n');
+  const modules = ['resume.js', 'selection.js'];
+  for (const file of modules) fs.unlinkSync(path.join(dir, 'engine', file));
+  const preview = run('upgrade', '--dry-run');
+  assert.deepEqual(preview.added.sort(), modules);
+  for (const file of modules) assert.ok(!fs.existsSync(path.join(dir, 'engine', file)));
+  assert.deepEqual(run('upgrade').added.sort(), modules);
+  for (const file of modules) {
+    assert.deepEqual(fs.readFileSync(path.join(dir, 'engine', file)), fs.readFileSync(path.join(skill, 'starter/engine', file)));
+  }
+  assert.equal(fs.readFileSync(custom, 'utf8'), '// custom map behavior\n');
 });

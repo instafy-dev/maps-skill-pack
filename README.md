@@ -13,26 +13,33 @@ does the work, and the results come back as records with provenance, live, to ev
 
 ## How Instafy installs it
 
-Instafy installs this pack in every space by default (this is rolling out with the runtime release that pins this
-repository; until then, import it by hand as below). The runtime image and the desktop app carry a pinned release
+The runtime image and the desktop app carry a pinned release
 of `skills/interactive-map/` (a tagged tarball checked against its sha256 and the manifest's `tree_sha256`). On each
 turn the runtime writes the managed `SKILL.md` and a small `uw.mjs` launcher into the space at
 `.agents/skills/interactive-map/`, keeps them out of the space's git history, and only does so when a Node that meets
-the manifest's `engines.node` is available. The manifest's `bin` puts the `uw` command on PATH in every shell, so the
-agent reads `SKILL.md` and runs `uw <command>`. Its `activity` table gives each `uw` command a short, fixed label
+the manifest's `engines.node` is available. When the installation note in `SKILL.md` lists `uw` on PATH, the
+agent runs `uw <command>`. The manifest's `activity` table gives each `uw` command a short, fixed label
 ("Looking up places", "looked up 14 places") that Instafy can show while the agent works.
 
 ## Import it by hand
 
-To add a pinned copy to a space yourself (or to try a newer tag), import the skill folder:
+To try a particular release in one space, import its skill folder. Replace the example tag with the release you want.
 
 ```
-/skills import https://github.com/instafy-dev/maps-skill-pack/tree/v0.1.29/skills/interactive-map
+/skills import https://github.com/instafy-dev/maps-skill-pack/tree/v0.1.43/skills/interactive-map
 ```
 
-This copies the folder into the space (`/skills import` takes up to 256 files and 8 MB; the pack is about 110 files
-and 3 MB). Any other agent that reads `SKILL.md` files can use the folder the same way: copy
-`skills/interactive-map/` into its skills directory.
+The import copies the folder into the space. The runtime keeps its own `uw` on PATH, which can be a different
+version. From the space root, use `node .agents/skills/interactive-map/scripts/uw.mjs` in place of `uw` for
+creation, upgrades and edits. Keep the preview card's serve command as printed.
+
+To see which engine files an existing map would pick up from the import, run
+
+```sh
+node .agents/skills/interactive-map/scripts/uw.mjs upgrade sites/waterfront --dry-run
+```
+
+Review the changes and remove `--dry-run` to apply them. The upgrade replaces only `engine/`.
 
 Then ask for a map: "where should I stay in Lisbon for quiet nights near the metro?", "a 10-day rail trip round
 Taiwan", "cafés within a 10-minute walk of my hotel".
