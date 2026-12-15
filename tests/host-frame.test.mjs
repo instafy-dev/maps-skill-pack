@@ -291,6 +291,58 @@ test('no selection without opt-in, after follow or location, or after a clear du
   assert.equal(sent[1][0].payload.selection, null);
 });
 
+// Pretend the engine just restored the open card from a soft reload. A hash alone does
+// not call restored(), and a second session must opt in separately from a normal pick.
+function reopened({ restored = true, duplicate = false } = {}) {
+  const { win, link, E, sent } = privateMap({ hash: '#s=sights:pin' });
+  const feature = { type: 'Feature', properties: { id: 'pin' }, geometry: { type: 'Point', coordinates: [1, 2] } };
+  const data = { type: 'FeatureCollection', features: duplicate ? [feature, structuredClone(feature)] : [feature] };
+  const config = { version: 2, layers: [{ id: 'sights', data }] };
+  const channel = link.selection;
+  channel.config(config, Buffer.from(JSON.stringify(config)));
+  E.layers.byId = new Map([['sights', { byFid: new Map([['pin', feature]]) }]]);
+  E.sel = { layer: 'sights', id: 'pin' };
+  E.ui = { card: { ...E.sel }, panels: { card: { hidden: false } } };
+  if (restored) channel.restored();
+  win.__uwReady = true;
+  win.post(LAYOUT);
+  const start = (overrides = {}) => win.post({ ...RESUME, view: null, selection: true, confirmSelection: true, ...overrides });
+  return { link, channel, feature, E, sent, start };
+}
+
+test('a reload confirmation needs both opt-ins and never acts as a new selection', async () => {
+  for (const flags of [{ selection: false }, { selection: 'true' }, { confirmSelection: undefined }, { confirmSelection: 'true' }]) {
+    const { channel, start, sent } = reopened();
+    start(flags);
+    start();
+    await channel.configOid;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sent, []);
+    assert.equal(channel.reloading(), false);
+  }
+});
+
+test('cleared, replaced, hidden, ambiguous or hash-only cards cannot confirm a previous gesture', async () => {
+  for (const reason of ['hash', 'duplicate', 'clear', 'block', 'replace', 'hide', 'new feature', 'other layer', 'script']) {
+    const { link, E, channel, feature, sent, start } = reopened({ restored: reason !== 'hash', duplicate: reason === 'duplicate' });
+    if (reason === 'script') channel.pick('sights', feature, undefined);
+    start();
+    // Invalidate while the new file identities are still being checked.
+    if (reason === 'clear') channel.clear();
+    if (reason === 'block') link.block();
+    if (reason === 'replace') channel.replace(feature);
+    if (reason === 'hide') E.ui.panels.card.hidden = true;
+    if (reason === 'new feature') E.layers.byId.get('sights').byFid.set('pin', structuredClone(feature));
+    if (reason === 'other layer') E.ui.card.layer = 'cafes';
+    await channel.configOid;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sent, [[{ source: 'instafy-map', v: 1, type: 'map-selection-confirm', payload: {
+      session: RESUME.session, selection: null,
+    } }, 'https://studio.example']], reason);
+    assert.equal(channel.reloading(), false);
+  }
+});
+
 test('one buffered view retains the final camera and a stable subset of 24 explicit overrides', () => {
   const { win, E, link, sent } = privateMap();
   win.__uwReady = true;
@@ -459,7 +511,7 @@ test('"reload" is a bind command: a soft reload that keeps the hash, sheet and t
   assert.equal(H.reloadNote({}), null);
   const src = fs.readFileSync(path.join(ENGINE, 'engine.js'), 'utf8');
   assert.match(src, /writeHash\.flush\(\)[\s\S]{0,200}stashReload\(window[\s\S]{0,120}location\.reload\(\)/);
-  assert.match(src, /restoreAfterReload\(\);/);
+  assert.match(src, /restoreAfterReload\(reopened\);/);
 });
 
 // ---- the reload Instafy sends a saved or undone site, against a running `uw host` (offline) ----
