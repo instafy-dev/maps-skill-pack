@@ -185,6 +185,10 @@ Labels and units are inferred (`nearest_mrt_m` → "To mrt", metres; `cafes_10mi
 Edit one feature's props by hand with `uw set <site> <layer>:<id> --props-file - <<'JSON'`, the object, then `JSON`
 (no network).
 
+For a selected place, verify the revision, configuration and layer data as instructed in the open surface.
+Use `uw set <site> <layerId>:<featureId> --name "<new name>"` to rename that place. The command edits the
+layer's declared file or the GeoJSON in the configuration. If the selection is stale or ambiguous, ask for a new tap.
+
 ## compare
 
 ```json
