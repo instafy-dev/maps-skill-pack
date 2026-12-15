@@ -24,7 +24,7 @@ test('SKILL.md, the recipes, the README and uw help define no uw() function', ()
 
 test('SKILL.md uses the managed command only when the runtime advertises it', () => {
   const md = fs.readFileSync(path.join(SKILL, 'SKILL.md'), 'utf8');
-  assert.match(md, /installation note above lists `uw` on PATH, run `uw <command>`/);
+  assert.match(md, /Use `uw <command>` if Instafy's note above lists `uw` on PATH/);
   assert.match(md, /`node <this skill's folder>\/scripts\/uw\.mjs <command>`/);
   const description = md.match(/^description: (.*)$/m)[1];
   assert.match(description, /\(uw new <dir> \.\.\.\)/);
