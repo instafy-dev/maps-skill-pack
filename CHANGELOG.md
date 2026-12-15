@@ -5,6 +5,10 @@ All notable changes to this pack. Versions follow [semantic versioning](https://
 
 ## 0.1.44 (unreleased)
 
+- **Edit the place you picked.** `uw set` updates an inline feature directly in `map.config.json`, even when
+  an old layer file contains a place with the same ID. It refuses ambiguous IDs and remote layers. Saving a map
+  also preserves commas and spacing within names and other strings.
+
 - **Keep the same place selected after a live update.** A supporting Studio viewer can recheck an open place
   card against the original tap when another layer changes. The map sends fresh file identities for that check.
 

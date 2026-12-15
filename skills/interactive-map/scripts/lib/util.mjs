@@ -370,13 +370,15 @@ export function prettyJSON(v, level = 0) {
   const inline = JSON.stringify(v);
   if (v === null || typeof v !== 'object') return inline;
   const flat = (x) => x === null || typeof x !== 'object' || (Array.isArray(x) && x.every((y) => y === null || typeof y !== 'object'));
+  // Space the separators, never the commas inside a string (for example a feature name or id).
+  const compact = (x) => Array.isArray(x) ? '[' + x.map(compact).join(', ') + ']' : JSON.stringify(x) ?? 'null';
   if (Array.isArray(v)) {
     if (!v.length) return '[]';
-    if (v.every(flat) && inline.length <= 100) return inline.replace(/,(?=\S)/g, ', ');
+    if (v.every(flat) && inline.length <= 100) return compact(v);
     return '[\n' + v.map((x) => pad1 + prettyJSON(x, level + 1)).join(',\n') + '\n' + pad + ']';
   }
   const keys = Object.keys(v);
   if (!keys.length) return '{}';
-  if (inline.length <= 72 && Object.values(v).every(flat)) return '{ ' + keys.map((k) => `${JSON.stringify(k)}: ${JSON.stringify(v[k]).replace(/,(?=\S)/g, ', ')}`).join(', ') + ' }';
+  if (inline.length <= 72 && Object.values(v).every(flat)) return '{ ' + keys.map((k) => `${JSON.stringify(k)}: ${compact(v[k])}`).join(', ') + ' }';
   return '{\n' + keys.map((k) => `${pad1}${JSON.stringify(k)}: ${prettyJSON(v[k], level + 1)}`).join(',\n') + '\n' + pad + '}';
 }

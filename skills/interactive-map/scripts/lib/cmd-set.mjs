@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, makeOut, readJSON, writeJSON, writeGeoJSON, propsArg, UsageError, UserError } from './util.mjs';
-import { openSite, loadLayer, layerPath, withSiteLock, placeIndex } from './site.mjs';
+import { openSite, loadLayer, layerPath, withSiteLock, placeIndex, checkLayerId, configLayer } from './site.mjs';
 import { unnamedSource, unnamedSourceLine, lateSourceLine, sourceStamp, sourceNotRead, sourceNotReadRefusal, readPage, readSource, readSourceLine, OWN_PAGE_WAY, siteOf, whereSource, LISTING_LAYER } from './cmd-cite.mjs';
 import { cacheOff } from './net.mjs';
 import { isAreaPin } from './stays.mjs';
@@ -15,7 +15,7 @@ import { clearMissing, pinOfFeature } from './missing.mjs';
 
 export const help = `set <dir> <layer>:<id> [--note "…"] [--name "…"] [--emoji 🏨] [--props '{"price":120}' | --props-file <file|->] [--unset key1,key2] [--remove] [--json]
 set <dir> plan:day<N> --note "…" | --unset note [--json]
-  Changes properties of one feature in data/<layer>.geojson in place (other properties, metrics and geometry stay), or
+  Changes one feature in the layer's local file or inline GeoJSON (other properties, metrics and geometry stay), or
   removes it (--remove: only a place the person asks to drop, never one they named or one pinned to see to get past a
   refusal or a failing check; one they named, "asked": true, is refused unless the same command has --unset asked).
   A trip's days that uw plan wrote as a draft in this turn (it refused days short of places) are planned again without
@@ -56,13 +56,15 @@ export async function run(argv, turn = {}) {
   if (!m) throw new UsageError(`"${args._[1]}" must be <layer>:<featureId>, e.g. hotels:via-loft (a day: plan:day1)`);
   const [, layer, id] = m;
   // a day of the plan (a site's own layer called "plan" keeps its features)
-  if (layer === 'plan' && (DAY_REF.test(id) || !loadLayer(site, 'plan', { required: false }))) return setDayNote(args, out, site, id);
+  if (layer === 'plan' && (DAY_REF.test(id) || (!configLayer(site, layer) && !loadLayer(site, layer, { required: false })))) {
+    return setDayNote(args, out, site, id);
+  }
   // a new source_url no uw cite read is read here first, as uw cite would read it (cmd-cite.mjs readSource), then
   // judged as a page uw cite read: a round trip a place ("cite it first", cite, set again) is gone. Outside the site's
   // write lock: nothing waits on the network inside it
   const given = args.remove ? null : propsArg(args);
   let readNow = null;
-  const now = typeof given?.source_url === 'string' ? featureNow(site, layer, id) : null;
+  const now = typeof given?.source_url === 'string' ? target(site, layer, id).f : null;
   if (now && given.source_url !== now.properties?.source_url) {
     const miss = sourceNotRead(given.source_url);
     if (miss && !miss.not_page) readNow = await readSource(given.source_url);
@@ -70,14 +72,10 @@ export async function run(argv, turn = {}) {
   // the layer and map.config.json are read, changed and written under the site's write lock (another uw command may
   // write them at the same time); nothing here waits on the network
   const done = withSiteLock(site, () => {
-    const fc = loadLayer(site, layer);
-    const i = fc.features.findIndex((f) => String(f?.properties?.id) === id);
-    if (i < 0) {
-      const ids = fc.features.map((f) => f?.properties?.id).filter(Boolean);
-      throw new UserError(`no feature "${id}" in layer "${layer}". Ids: ${ids.slice(0, 10).join(', ')}${ids.length > 10 ? ', …' : ''}`);
-    }
-    const f = fc.features[i];
+    site.config = readJSON(site.cfgPath);
+    const { fc, i, f, inline } = target(site, layer, id);
     const before = { ...f.properties };
+    let updateAsked = false;
     let changed = [], late = null, twin = null, dropped = null, unmarked = null;
     if (args.remove) {
       // a place the person named stays on the map and on its day: removed only when they ask to drop it, with its mark
@@ -127,10 +125,8 @@ export async function run(argv, turn = {}) {
             changed = changed.filter((k) => k !== 'asked');
             unmarked = list;
           } else {
-            const cfg = readJSON(site.cfgPath);
-            cfg.asked = [...askedOf(cfg), { name: String(f.properties.name_en || f.properties.name || id), at: new Date().toISOString() }];
-            writeJSON(site.cfgPath, cfg, { pretty: true });
-            site.config = cfg;
+            site.config.asked = [...list, { name: String(f.properties.name_en || f.properties.name || id), at: new Date().toISOString() }];
+            updateAsked = true;
           }
         }
       }
@@ -145,7 +141,8 @@ export async function run(argv, turn = {}) {
       // a new page: when it was set (uw validate judges a page no uw cite read for a place this turn gave a source)
       if (changed.includes('source_url') || changed.includes('-source_url')) sourceStamp(f.properties, before);
     }
-    writeGeoJSON(layerPath(site, layer), fc);
+    if (!inline) writeGeoJSON(layerPath(site, layer), fc);
+    if (inline || updateAsked) writeJSON(site.cfgPath, site.config, { pretty: true });
     // the place's items in the days link the page it cites (uw plan copied it there): a new page goes to them too, and
     // so does a mark the person named it ("asked"), which counts it for its day
     const dayItems = !args.remove && changed.some((k) => /^-?(source(_url)?|asked)$/.test(k)) ? withDayItems(site, layer, id, before, f.properties, { late: !!late }) : 0;
@@ -202,11 +199,30 @@ export async function run(argv, turn = {}) {
   return 0;
 }
 
-/** The place as it is now (no lock: only to know whether its new source_url needs reading), or null: no such place,
- *  which the command then names. */
-function featureNow(site, layer, id) {
-  try { return (loadLayer(site, layer, { required: false })?.features || []).find((f) => String(f?.properties?.id) === id) || null; }
-  catch { return null; }
+// Match the map viewer. A safe integer and its string count as the same id. Missing ids never match "undefined".
+const featureId = value => typeof value === 'string' || Number.isSafeInteger(value) ? String(value) : null;
+
+// An undeclared file may be edited before registration. Once the layer is declared, its own data is
+// authoritative, even when an older data/<layer>.geojson still has a feature with the same id.
+function target(site, layer, id) {
+  const layers = (site.config.layers || []).filter(l => l?.id === layer);
+  if (layers.length > 1) throw new UserError(`duplicate layer id "${layer}" in map.config.json`);
+  const data = layers[0]?.data;
+  const inline = data?.type === 'FeatureCollection' && Array.isArray(data.features);
+  const local = typeof data === 'string' && data.trim() && !/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(data);
+  if (!layers.length) checkLayerId(layer);
+  else if (!inline && !local) {
+    throw new UserError(`layer "${layer}" needs a local file or an inline GeoJSON FeatureCollection`);
+  }
+  const fc = inline ? data : loadLayer(site, layer);
+  const ids = fc.features.map(f => featureId(f?.properties?.id));
+  const i = ids.indexOf(id);
+  if (i < 0) {
+    const known = ids.filter(Boolean);
+    throw new UserError(`no feature "${id}" in layer "${layer}". Ids: ${known.slice(0, 10).join(', ')}${known.length > 10 ? ', …' : ''}`);
+  }
+  if (ids.lastIndexOf(id) !== i) throw new UserError(`duplicate feature id "${id}" in layer "${layer}"`);
+  return { fc, i, f: fc.features[i], inline };
 }
 
 const DAY_REF = /^(?:day-?)?(\d{1,3})$/i;
@@ -362,7 +378,7 @@ export function withDayItems(site, layer, id, before, after, { late = false } = 
   const askedChanged = (before.asked === true) !== asked;
   let n = 0;
   for (const d of days) for (const it of Array.isArray(d?.items) ? d.items : []) {
-    if (!it || typeof it !== 'object' || String(it.ref?.layer) !== layer || String(it.ref?.id) !== id) continue;
+    if (!it || typeof it !== 'object' || it.ref?.layer !== layer || featureId(it.ref.id) !== id) continue;
     const was0 = JSON.stringify(it);
     if (pageChanged && (was ? it.url === was : it.url === undefined)) {
       if (url) it.url = url; else delete it.url;
