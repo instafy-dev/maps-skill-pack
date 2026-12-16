@@ -9,7 +9,7 @@ context_parent: instafy-skill-router
 
 Use `uw <command>` if Instafy's note above lists `uw` on PATH.
 Otherwise, including after a full import, run `node .agents/skills/interactive-map/scripts/uw.mjs <command>`
-from the space root for creation, upgrades and edits. Another `uw` may be older.
+from the space root. Another `uw` may be older.
 Elsewhere use `node <this skill's folder>/scripts/uw.mjs <command>`.
 Keep `--serve-cmd` as printed.
 
@@ -98,7 +98,7 @@ send its address).
 ## Config and later changes
 
 - Edit the “Open surface” site in place. Keep its card. After edits run `uw validate <site>`, then step 9.
-  Check `mapSelection` files, revision and IDs first. If stale or unclear, ask for a new tap.
+  Check `mapSelection` files, revision and IDs first. `uw set <site> <layerId>:<featureId> --picked <configBlobOid>:<layerBlobOid>`. If stale or unsure, ask to retap.
   Trips: `reference/itinerary.md` "Later changes to a trip"; a day's note: `uw set <site> plan:day1 --note "…"`.
 - With a question, other layers become dots. If S1/S2 fail, give the busiest layer `"tier": "context"`.
 - Do things (only if planned): `bound.json` intents + `"bind": true`, its handlers (recipe 27).
