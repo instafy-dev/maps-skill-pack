@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, makeOut, readJSON, writeJSON, writeGeoJSON, propsArg, UsageError, UserError } from './util.mjs';
-import { openSite, loadLayer, layerPath, withSiteLock, placeIndex, checkLayerId, configLayer } from './site.mjs';
+import { openSite, readSiteJSON, loadLayer, layerPath, withSiteLock, placeIndex, checkLayerId, configLayer } from './site.mjs';
 import { unnamedSource, unnamedSourceLine, lateSourceLine, sourceStamp, sourceNotRead, sourceNotReadRefusal, readPage, readSource, readSourceLine, OWN_PAGE_WAY, siteOf, whereSource, LISTING_LAYER } from './cmd-cite.mjs';
 import { cacheOff } from './net.mjs';
 import { isAreaPin } from './stays.mjs';
@@ -15,6 +15,10 @@ import { clearMissing, pinOfFeature } from './missing.mjs';
 
 export const help = `set <dir> <layer>:<id> [--note "…"] [--name "…"] [--emoji 🏨] [--props '{"price":120}' | --props-file <file|->] [--unset key1,key2] [--remove] [--json]
 set <dir> plan:day<N> --note "…" | --unset note [--json]
+  For a map selection, pass --picked <configBlobOid>:<layerBlobOid> from mapSelection with the exact layer and
+  feature IDs. This targets a declared feature and checks both files again under the write lock. For inline data
+  both IDs are the config blob. On mismatch ask for a fresh tap. Never retry without the check.
+  If a feature shares a day reference, use --as day for a day's note or --as feature for a direct feature edit.
   Changes one feature in the layer's local file or inline GeoJSON (other properties, metrics and geometry stay), or
   removes it (--remove: only a place the person asks to drop, never one they named or one pinned to see to get past a
   refusal or a failing check; one they named, "asked": true, is refused unless the same command has --unset asked).
@@ -47,16 +51,28 @@ set <dir> plan:day<N> --note "…" | --unset note [--json]
 
 /** `turn`: the turn's clock, as uw.mjs gives it to validate ({ turnLeftS, turnStartedMs }). */
 export async function run(argv, turn = {}) {
-  const args = parseArgs(argv, { note: 'string', name: 'string', emoji: 'string', props: 'string', 'props-file': 'string', unset: 'string', remove: 'bool' },
+  const args = parseArgs(argv, { note: 'string', name: 'string', emoji: 'string', props: 'string', 'props-file': 'string', unset: 'string', remove: 'bool', picked: 'multi', as: 'multi' },
     { positionals: [2, 2], command: 'set' });
   if (args.help) return console.log(help);
   const out = makeOut(args);
-  const site = openSite(args._[0]);
+  const [as] = args.as;
+  if (args.as.length > 1 || (args.as.length && !['feature', 'day'].includes(as))) {
+    throw new UsageError('Choose --as feature or --as day once.');
+  }
+  if (args.picked.length > 1 || (args.picked.length && !/^[0-9a-f]{40}:[0-9a-f]{40}$/.test(args.picked[0]))) {
+    throw new UsageError('Use --picked <configBlobOid>:<layerBlobOid> from the same mapSelection.');
+  }
+  const [configBlobOid, layerBlobOid] = args.picked[0]?.split(':') || [];
   const m = String(args._[1]).match(/^([^:]+):(.+)$/);
   if (!m) throw new UsageError(`"${args._[1]}" must be <layer>:<featureId>, e.g. hotels:via-loft (a day: plan:day1)`);
   const [, layer, id] = m;
-  // a day of the plan (a site's own layer called "plan" keeps its features)
-  if (layer === 'plan' && (DAY_REF.test(id) || (!configLayer(site, layer) && !loadLayer(site, layer, { required: false })))) {
+  if (as === 'day' && (configBlobOid || layer !== 'plan' || !DAY_REF.test(id))) {
+    throw new UsageError('Use --as day only for a plan day without a map selection.');
+  }
+  const site = openSite(args._[0], { configBlobOid });
+  const pick = { configBlobOid, layerBlobOid };
+  if (!configBlobOid && as !== 'feature' && layer === 'plan' &&
+      (DAY_REF.test(id) || (!configLayer(site, layer) && !loadLayer(site, layer, { required: false })))) {
     return setDayNote(args, out, site, id);
   }
   // a new source_url no uw cite read is read here first, as uw cite would read it (cmd-cite.mjs readSource), then
@@ -64,7 +80,7 @@ export async function run(argv, turn = {}) {
   // write lock: nothing waits on the network inside it
   const given = args.remove ? null : propsArg(args);
   let readNow = null;
-  const now = typeof given?.source_url === 'string' ? target(site, layer, id).f : null;
+  const now = typeof given?.source_url === 'string' ? target(site, layer, id, pick).f : null;
   if (now && given.source_url !== now.properties?.source_url) {
     const miss = sourceNotRead(given.source_url);
     if (miss && !miss.not_page) readNow = await readSource(given.source_url);
@@ -72,8 +88,8 @@ export async function run(argv, turn = {}) {
   // the layer and map.config.json are read, changed and written under the site's write lock (another uw command may
   // write them at the same time); nothing here waits on the network
   const done = withSiteLock(site, () => {
-    site.config = readJSON(site.cfgPath);
-    const { fc, i, f, inline } = target(site, layer, id);
+    site.config = readSiteJSON(site.dir, site.cfgPath, configBlobOid);
+    const { fc, i, f, inline } = target(site, layer, id, pick);
     const before = { ...f.properties };
     let updateAsked = false;
     let changed = [], late = null, twin = null, dropped = null, unmarked = null;
@@ -158,10 +174,12 @@ export async function run(argv, turn = {}) {
     return { f, changed, dayItems, late, dropped, unmarked, unlisted };
   });
   const { f, changed, dayItems, refused, late, named, dropped, unmarked, unlisted } = done;
+  // A suggested retry must keep the original target even if the command refused to write.
+  const ref = args._[1] + (configBlobOid ? ' --picked ' + args.picked[0] : as ? ' --as feature' : '');
   if (unmarked) out.warn(`not marked as a place the person named: they named ${unmarked.map((a) => `"${a.name}"`).join(', ')}, not "${f.properties.name_en || f.properties.name || id}"; it stays a place you chose (its own page counts it on its day). `
-    + `Only if it IS one of them under another name (its local name): ${askedNameFix(args._[0], `${layer}:${id}`, unmarked.length === 1 ? unmarked[0].name : undefined)}`);
+    + `Only if it IS one of them under another name (its local name): ${askedNameFix(args._[0], ref, unmarked.length === 1 ? unmarked[0].name : undefined)}`);
   if (named) {
-    const ref = `${layer}:${id}`, name = f.properties.name_en || f.properties.name || id;
+    const name = f.properties.name_en || f.properties.name || id;
     const next = `uw set ${args._[0]} ${ref} --unset asked --remove`;
     if (out.json) process.stdout.write(JSON.stringify({ ok: false, refused: 'named_by_the_person', layer, id, next }, null, 2) + '\n');
     console.error([
@@ -195,7 +213,7 @@ export async function run(argv, turn = {}) {
     dayItems && changed.some((k) => /^-?asked$/.test(k)) ? `Its ${dayItems === 1 ? 'item' : `${dayItems} items`} in the plan's days ${f.properties.asked === true ? `count${dayItems === 1 ? 's' : ''} for ${dayItems === 1 ? 'its day' : 'their days'} as a place the person named` : `no longer count${dayItems === 1 ? 's' : ''} as a place the person named`}; the days are as they were.` : null,
   ]);
   if (late) out.warn(lateSourceLine(late));
-  else if (miss) out.warn(unnamedSourceLine(miss, args._[0], `${layer}:${id}`));
+  else if (miss) out.warn(unnamedSourceLine(miss, args._[0], ref));
   return 0;
 }
 
@@ -204,20 +222,25 @@ const featureId = value => typeof value === 'string' || Number.isSafeInteger(val
 
 // An undeclared file may be edited before registration. Once the layer is declared, its own data is
 // authoritative, even when an older data/<layer>.geojson still has a feature with the same id.
-function target(site, layer, id) {
+function target(site, layer, id, { configBlobOid, layerBlobOid, optional = false } = {}) {
   const layers = (site.config.layers || []).filter(l => l?.id === layer);
   if (layers.length > 1) throw new UserError(`duplicate layer id "${layer}" in map.config.json`);
   const data = layers[0]?.data;
   const inline = data?.type === 'FeatureCollection' && Array.isArray(data.features);
   const local = typeof data === 'string' && data.trim() && !/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(data);
+  if (configBlobOid && (!layers.length || (inline && configBlobOid !== layerBlobOid))) {
+    throw new UserError('Cannot match the selected layer. Ask the person to reselect the feature.', 2);
+  }
   if (!layers.length) checkLayerId(layer);
   else if (!inline && !local) {
     throw new UserError(`layer "${layer}" needs a local file or an inline GeoJSON FeatureCollection`);
   }
-  const fc = inline ? data : loadLayer(site, layer);
+  const fc = inline ? data : loadLayer(site, layer, { required: !optional || !!layers.length, blobOid: layerBlobOid });
+  if (!fc) return null;
   const ids = fc.features.map(f => featureId(f?.properties?.id));
   const i = ids.indexOf(id);
   if (i < 0) {
+    if (optional) return null;
     const known = ids.filter(Boolean);
     throw new UserError(`no feature "${id}" in layer "${layer}". Ids: ${known.slice(0, 10).join(', ')}${known.length > 10 ? ', …' : ''}`);
   }
@@ -245,6 +268,12 @@ function setDayNote(args, out, site, ref) {
   // map.config.json is read, changed and written under the site's write lock (another uw command may write it too)
   const { day, changed } = withSiteLock(site, () => {
     const cfg = readJSON(site.cfgPath);
+    if (!args.as.length) {
+      let match;
+      try { match = target({ ...site, config: cfg }, 'plan', ref, { optional: true }); }
+      catch { throw new UsageError('Cannot rule out a matching map feature. Use --as day only for an itinerary note.'); }
+      if (match) throw new UsageError('A map feature uses this day reference. Choose --as feature or --as day.');
+    }
     const days = Array.isArray(cfg?.plan?.days) ? cfg.plan.days : [];
     if (!days.length) throw new UserError(`this map has no plan, so no day ${n}: a trip's days come from uw plan (reference/itinerary.md)`);
     const i = Number(n) - 1;

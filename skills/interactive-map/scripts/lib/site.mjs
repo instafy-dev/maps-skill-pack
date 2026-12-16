@@ -1,5 +1,6 @@
 // Site helpers: locating a site, its config and layer files, resolving refs, writing owned layer files.
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJSON, writeJSON, writeGeoJSON, exists, UserError, UsageError, parseLngLat, fmtBytes, representativePoint, geomBBox, round6, haversine, foldName as foldLetters } from './util.mjs';
@@ -15,16 +16,34 @@ export const STARTER_DIR = path.join(SKILL_DIR, 'starter');
 
 export const LAYER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/i;
 
+// A pick carries the Git blob IDs Studio checked. Parse the same bytes we hash,
+// including any BOM and original line endings in the digest.
+export function readSiteJSON(dir, file, blobOid) {
+  if (!blobOid) return readJSON(file);
+  const stale = () => new UserError('The selected map files changed or are unavailable. Ask the person to reselect the feature.', 2);
+  let bytes;
+  try {
+    const stat = fs.lstatSync(file);
+    const expected = path.join(fs.realpathSync(dir), path.relative(dir, file));
+    if (!stat.isFile() || stat.size > 1024 * 1024 || fs.realpathSync(file) !== expected) throw stale();
+    bytes = fs.readFileSync(file);
+  } catch { throw stale(); }
+  const oid = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+  if (oid !== blobOid) throw stale();
+  return JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
+}
+
 // Open an existing site directory. Sets the response cache: <dir>/.uwcache, or none of the site's own in a space (the
 // space's shared answers keep every response there; lib/state-dir.mjs).
-export function openSite(dir, { requireConfig = true } = {}) {
+export function openSite(dir, { requireConfig = true, configBlobOid } = {}) {
   if (!dir) throw new UsageError('missing site directory (first argument)');
   const abs = path.resolve(dir);
   if (!exists(abs) || !fs.statSync(abs).isDirectory())
     throw new UserError(`site directory "${dir}" does not exist. Create one with: uw new ${dir} --asked "<place>, …"`);
   const cfgPath = path.join(abs, 'map.config.json');
   let config = null;
-  if (exists(cfgPath)) {
+  if (configBlobOid) config = readSiteJSON(abs, cfgPath, configBlobOid);
+  else if (exists(cfgPath)) {
     try { config = readJSON(cfgPath); } catch (e) {
       throw new UserError(`map.config.json in "${dir}" is not valid JSON (${e.message}). Fix it, then run: uw validate ${dir}`);
     }
@@ -33,7 +52,7 @@ export function openSite(dir, { requireConfig = true } = {}) {
   }
   const site = { dir: abs, rel: dir, cfgPath, config };
   setCacheDir(stateInSpace(abs) ? null : stateDirOf(abs));
-  ensureGitignore(abs, ['.uwcache/']);
+  if (!configBlobOid) ensureGitignore(abs, ['.uwcache/']);
   return site;
 }
 
@@ -71,16 +90,19 @@ export function layerPath(site, id) {
 }
 export function layerRelPath(site, id) { return path.relative(site.dir, layerPath(site, id)).split(path.sep).join('/'); }
 
-export function loadLayer(site, id, { required = true } = {}) {
+export function loadLayer(site, id, { required = true, blobOid } = {}) {
   const p = layerPath(site, id);
-  if (!exists(p)) {
+  if (!blobOid && !exists(p)) {
     if (!required) return null;
     const known = listLayerIds(site);
     throw new UserError(`layer "${id}" has no data file (${path.relative(site.dir, p)}).` +
       (known.length ? ` Known layers: ${known.join(', ')}.` : ' The site has no layer data yet.'));
   }
   let fc;
-  try { fc = readJSON(p); } catch (e) { throw new UserError(`${path.relative(site.dir, p)} is not valid JSON: ${e.message}`); }
+  try { fc = readSiteJSON(site.dir, p, blobOid); } catch (e) {
+    if (e instanceof UserError) throw e;
+    throw new UserError(`${path.relative(site.dir, p)} is not valid JSON: ${e.message}`);
+  }
   if (fc?.type !== 'FeatureCollection' || !Array.isArray(fc.features))
     throw new UserError(`${path.relative(site.dir, p)} is not a GeoJSON FeatureCollection`);
   return fc;

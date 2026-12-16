@@ -110,7 +110,7 @@ export function makeOut(args) {
 // Files
 export function readJSON(file) {
   const txt = fs.readFileSync(file, 'utf8');
-  return JSON.parse(txt);
+  return JSON.parse(txt.replace(/^\uFEFF/, ''));
 }
 export function readJSONSafe(file) {
   try { return { value: readJSON(file) }; } catch (e) { return { error: e }; }
