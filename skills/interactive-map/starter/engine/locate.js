@@ -6,6 +6,7 @@
 //            asks the browser once for the whole app and shows the person which sites received their position.
 //            OUT (to the parent frame, at the host's origin once known):
 //              { source: "instafy-map", v: 1, type: "location-request", payload: { id, watch, highAccuracy } }
+//              Only Follow me asks for a focused layout (navigation: true) and a screen hold (keepScreenAwake: true).
 //              { source: "instafy-map", v: 1, type: "location-stop", payload: { id } }        (a watch we end)
 //            IN  (host.js / bind.js deliver these only from the parent frame or the host's own MessagePort):
 //              { source: "instafy-host", v: 1, type: "location", payload: { id, coords: { latitude, longitude,
@@ -14,16 +15,16 @@
 //              { type: "location-stop", payload: { id } }                    (the host ended the watch)
 //   browser  everything else (standalone, `uw serve`, any other host): navigator.geolocation, unchanged; the browser's own
 //            prompt is the only dialog.
-// The position goes to the engine's callbacks only. It is never put on the bridge (emit) or sent anywhere.
+// The locator delivers fixes to its callbacks only. A separate, confirmed reroute may use a fix (guidance.js).
 
-import { geoAvailability, locateMessage } from './host.js';
+import { geoAvailability, locateMessage, HOST_LOCATION_TYPES } from './host.js';
 
-export const HOST_LOCATION_TYPES = ['location', 'location-error', 'location-stop'];
+export { HOST_LOCATION_TYPES };
 export const HOST_LOCATION_CODES = ['denied', 'unavailable', 'timeout', 'stopped', 'hidden'];
 // a one-shot ask the host has not answered yet is reused by the next tap (the browser's prompt may still be open);
 // after this long the next tap asks again, so a host that dropped the request never leaves the button dead
 export const REASK_MS = 20000;
-const BROWSER_OPTS = { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 };
+const BROWSER_OPTS = { enableHighAccuracy: true, timeout: 9000, maximumAge: 0 };
 
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
 
@@ -62,15 +63,15 @@ function newId() {
 
 export class Locator {
   /** @param {object} o { win, link (HostLink: .layout, .origin), onFix(pos, info), onError(kind, info), onStop(info), now } */
-  constructor({ win = globalThis.window, link = null, onFix = () => {}, onError = () => {}, onStop = () => {}, now = () => Date.now() } = {}) {
-    this.win = win; this.link = link; this.onFix = onFix; this.onError = onError; this.onStop = onStop; this.now = now;
+  constructor({ win = globalThis.window, link = null, onFix = () => {}, onError = () => {}, onStop = () => {}, onWeakSignal = () => {}, now = () => Date.now() } = {}) {
+    this.win = win; this.link = link; this.onFix = onFix; this.onError = onError; this.onStop = onStop; this.onWeakSignal = onWeakSignal; this.now = now;
     this.active = new Map(); // id → { via: 'host'|'browser', watch, at, fixes, watchId?, cb }
   }
   /** 'host' only inside a frame whose host said so; a stashed layout in a page opened on its own falls back to the browser */
   get mode() { return hostLocates(this.link?.layout) && this.embedded ? 'host' : 'browser'; }
   get embedded() { try { return !!this.win.parent && this.win.parent !== this.win; } catch { return true; } }
   /** start a request; returns its id, or null when it could not start (onError has been called) */
-  locate({ watch = false, highAccuracy = true, onFix = null, onError = null } = {}) {
+  locate({ watch = false, highAccuracy = true, navigation = false, keepScreenAwake = false, onFix = null, onError = null } = {}) {
     const cb = { onFix, onError };
     if (this.mode === 'host') {
       // one tap = one ask: a one-shot still waiting for its answer is reused, unless the host never answered
@@ -78,7 +79,10 @@ export class Locator {
       for (const [id, r] of this.active) if (r.via === 'host' && !r.watch && !watch) this.stop(id);
       const id = newId();
       this.active.set(id, { via: 'host', watch: !!watch, at: this.now(), fixes: 0, cb });
-      this.post('location-request', { id, watch: !!watch, highAccuracy: !!highAccuracy });
+      const request = { id, watch: !!watch, highAccuracy: !!highAccuracy };
+      if (watch === true && navigation === true) request.navigation = true;
+      if (watch === true && keepScreenAwake === true) request.keepScreenAwake = true;
+      this.post('location-request', request);
       return id;
     }
     const can = geoAvailability(this.win);
@@ -89,14 +93,17 @@ export class Locator {
     this.active.set(id, r);
     const ok = (pos) => this.fix(id, pos);
     const bad = (err) => {
+      if (!this.active.has(id)) return; // callback queued before clearWatch
       // the browser keeps a watch running after "unavailable" / "timeout" (a moved position, a weak signal): once it
       // has found the person, only a refusal ends it
-      if (r.watch && r.fixes > 0 && err?.code !== 1) return;
+      if (r.watch && r.fixes > 0 && err?.code !== 1) { this.onWeakSignal(id); return; }
       this.active.delete(id); if (r.watchId != null) try { geo.clearWatch(r.watchId); } catch { /* */ } this.fail(id, err?.code, cb);
     };
     const opts = { ...BROWSER_OPTS, enableHighAccuracy: !!highAccuracy };
-    if (watch) r.watchId = geo.watchPosition(ok, bad, opts);
-    else geo.getCurrentPosition(ok, bad, opts);
+    try {
+      if (watch) r.watchId = geo.watchPosition(ok, bad, opts);
+      else geo.getCurrentPosition(ok, bad, opts);
+    } catch { bad({ code: 2 }); return null; }
     return id;
   }
   /** end one request (a watch: tell the host, or clear the browser's watch); returns whether it was running */

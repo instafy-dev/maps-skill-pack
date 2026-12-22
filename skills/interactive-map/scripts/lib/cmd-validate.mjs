@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { parseArgs, makeOut, exists, fmtBytes } from './util.mjs';
+import { parseArgs, makeOut, exists, fmtBytes, haversine } from './util.mjs';
 import { checkV2, V2_TOP_KEYS, V2_LAYER_KEYS } from './validate-v2.mjs';
 import { STARTER_DIR, placeIndex } from './site.mjs';
 import { parseStops, expectOf, mergeExpect, uncovered, describeItems, featureNames } from './expect.mjs';
@@ -17,6 +17,11 @@ import { isAreaPin, isPlaceToStay, stopIsAStay, staysLookedUp, lookedAsFarAsItGo
 import { isLodging } from './registry-geo.mjs';
 import { missingPinned, pinOfFeature, areaWords } from './missing.mjs';
 import { askedLeftOut, askedArea, askedNameFix } from './asked.mjs';
+import { placeMedia, MAX_PHOTOS, validPhoto } from '../../starter/engine/place-media.mjs';
+import { readOutdoor } from './cmd-outdoor.mjs';
+import { hikeProblem } from './cmd-hikes.mjs';
+import { dayStops, dayWalks, loopIds, routeChoices } from '../../starter/engine/day-walk.mjs';
+import { ACTIVITIES, isActivity } from '../../starter/engine/activities.mjs';
 
 export const help = `validate <dir> [--signal] [--strict] [--expect "<stop>:<nights>,…"] [--json]
   Checks map.config.json (schema, enums, refs), every layer file (exists, valid GeoJSON, geometry fits the layer type,
@@ -36,7 +41,8 @@ export const help = `validate <dir> [--signal] [--strict] [--expect "<stop>:<nig
   places to stay from uw stay. An area (or any pin that is not lodging) as its only place to stay is an error until uw
   stay looked around it and found none within its widest radius, and so is an area's note that cites no page uw cite
   read that names it: in the turn that built the stop or its stays, while its clock leaves time; later turns are
-  warned, as is a stop with no place to stay at all.
+  warned, as is a stop with no place to stay at all. Only when the traveller already has a room, set "stay_arranged":true
+  on that stop and keep its nights. A day can then start at a nearby pin outside the lodging layers without a lookup.
   A uw command still running on the site (a place lookup whose command has not finished) is an error, named: what it
   finds is not on the map yet. Wait until it has finished; never start it again. A "not found yet" entry beside a pin
   of that place is an error too.
@@ -65,7 +71,7 @@ const GEOM_OK = {
   lines: ['LineString', 'MultiLineString'], route: ['LineString', 'MultiLineString'], legs: ['LineString'],
   areas: ['Polygon', 'MultiPolygon'], grid: ['Polygon', 'MultiPolygon'],
 };
-const TOP_KEYS = ['expect', 'asked', 'version', 'locale', 'title', 'subtitle', 'view', 'basemap', 'time', 'vibe', 'air', 'layers', 'compare', 'plan', 'notes', 'votes', 'attribution', 'custom', 'css', 'theme', '$schema', 'description', ...V2_TOP_KEYS];
+const TOP_KEYS = ['outdoor', 'expect', 'asked', 'version', 'locale', 'title', 'subtitle', 'view', 'basemap', 'time', 'vibe', 'air', 'layers', 'compare', 'plan', 'notes', 'votes', 'attribution', 'custom', 'css', 'theme', '$schema', 'description', 'defaultActivity', ...V2_TOP_KEYS];
 // exactly the keys the engine reads (engine/layers.js); anything else is ignored with a console warning
 const LAYER_KEYS = ['id', 'title', 'type', 'data', 'style', 'label', 'group', 'visible', 'list', 'selectable', 'compare', 'card', 'cluster', 'linkedTo',
   'animate', 'weight', 'time', 'attribution', 'minzoom', 'maxzoom', 'legend', 'note', 'linkedIdle', ...V2_LAYER_KEYS];
@@ -81,7 +87,7 @@ const OVERRIDE_KEYWORDS = ['rail', 'railways', 'water', 'roads', 'buildings', 'p
 const LEG_MODES = ['train', 'hsr', 'bus', 'car', 'taxi', 'flight', 'plane', 'ferry', 'boat', 'walk', 'bike', 'metro', 'mrt', 'subway', 'scooter'];
 
 // tokens the engine draws with (engine/theme.js DRAWN): read once from <html>, so they belong at the top level of theme
-const DRAWN = /^(letter-[a-e]|cat-[1-6]|palette|walk|walk-night|heat-pt|area-[a-z-]+|night-[a-z0-9-]+|dusk|dusk-water|day-sky)$/;
+const DRAWN = /^(letter-[a-e]|cat-[1-6]|palette|route|route-night|trail-(selected|muted|preview)(-night)?|walk|walk-night|heat-pt|area-[a-z-]+|night-[a-z0-9-]+|dusk|dusk-water|day-sky)$/;
 // CIE76 ΔE between two #hex colours (null when either is not plain hex)
 function hexRgb(c) {
   const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(c).trim()); if (!m) return null;
@@ -102,11 +108,12 @@ function themeColors(cfg) {
   const preset = typeof cfg.theme === 'string' ? cfg.theme : cfg.theme?.base || 'instafy';
   const block = preset === 'neutral' ? css.slice(cut) : css.slice(0, cut);
   const tok = (name) => (new RegExp(`--uw-${name}:\\s*(#[0-9a-fA-F]{3,6})\\b`).exec(block) || [])[1] || null;
-  const out = { letters: {}, walk: tok('walk') };
+  const out = { letters: {}, walk: tok('walk'), route: tok('route') };
   for (const L of 'abcde') out.letters[L.toUpperCase()] = tok(`letter-${L}`);
   if (cfg.theme && typeof cfg.theme === 'object') {
     const flat = Object.fromEntries(Object.entries(cfg.theme).map(([k, v]) => [k.replace(/^-{0,2}(uw-)?/, ''), v]));
     for (const L of 'abcde') if (typeof flat[`letter-${L}`] === 'string') out.letters[L.toUpperCase()] = flat[`letter-${L}`];
+    if (typeof flat.route === 'string') out.route = flat.route;
     if (typeof flat.walk === 'string') out.walk = flat.walk;
   }
   return out;
@@ -128,7 +135,7 @@ function checkLetterColors({ cfg, featuresByLayer, W, CFG }) {
   if (!used.length) return;
   for (const [i, l] of (cfg.layers || []).entries()) {
     if (!l || l.id === optLayer || typeof l.style?.color !== 'string') continue;
-    const c = l.style.color === 'walk' ? T.walk : l.style.color;
+    const c = l.style.color === 'walk' ? T.walk : l.style.color === 'route' ? T.route : l.style.color;
     if (!hexRgb(c)) continue;
     let worst = null;
     for (const [L, lc] of used) { const d = deltaE(c, lc); if (d < LETTER_NEAR && (!worst || d < worst.d)) worst = { L, lc, d }; }
@@ -195,8 +202,15 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   // --- top level
   for (const k of Object.keys(cfg)) if (!TOP_KEYS.includes(k)) W(CFG, `$.${k}`, `unknown key "${k}" (the engine ignores it)`, `remove it, or check the spelling against reference/config.md (known: ${TOP_KEYS.slice(0, 14).join(', ')})`);
   if (cfg.version !== 1 && cfg.version !== 2) E(CFG, '$.version', `version must be 1 or 2 (got ${JSON.stringify(cfg.version)})`, 'set "version": 2 (or 1 for a v0 site)');
+  if (cfg.defaultActivity !== undefined && !isActivity(cfg.defaultActivity))
+    E(CFG, '$.defaultActivity', 'unknown group activity', 'choose one of ' + Object.keys(ACTIVITIES).join(', '));
   if (cfg.locale !== undefined && !['en', 'sv'].includes(cfg.locale)) W(CFG, '$.locale', `locale "${cfg.locale}" is not supported (en, sv); the map's own words stay English`, 'set "locale" to "en" or "sv", or remove it');
   if (typeof cfg.title !== 'string' || !cfg.title.trim()) W(CFG, '$.title', 'no title', 'add a short "title" (shown in the sheet header and browser tab)');
+
+  if (cfg.outdoor !== undefined) {
+    try { readOutdoor(dir, cfg); }
+    catch (e) { E(CFG, '$.outdoor', e.message, 'rebuild the local snapshot with uw outdoor'); }
+  }
 
   // --- view
   let bounds = null;
@@ -265,6 +279,9 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
     else {
       try { style = JSON.parse(fs.readFileSync(sp, 'utf8')); } catch (e) { E(styleRef, '', `invalid JSON: ${e.message}`, 'fix the syntax'); }
       if (style) {
+        // Bundled MapLibre draws text locally when there is no glyph provider.
+        if (style.glyphs !== undefined && (typeof style.glyphs !== 'string' || !style.glyphs.trim()))
+          E(styleRef, '$.glyphs', 'invalid glyphs URL', 'use a glyph template URL or omit glyphs for local fonts');
         if (style.version !== 8) E(styleRef, '$.version', 'MapLibre styles must have "version": 8', 'set "version": 8');
         if (!style.sources || typeof style.sources !== 'object') E(styleRef, '$.sources', 'missing sources', 'restore style.json from the starter');
         if (!Array.isArray(style.layers)) E(styleRef, '$.layers', 'missing layers array', 'restore style.json from the starter');
@@ -275,7 +292,6 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
             else if (ids.has(l.id)) E(styleRef, `$.layers[${i}].id`, `duplicate style layer id "${l.id}"`, 'make ids unique');
             else ids.add(l.id);
             if (l?.source && style.sources && !style.sources[l.source]) E(styleRef, `$.layers[${i}].source`, `layer "${l.id}" uses unknown source "${l.source}"`, `add the source or fix the name (sources: ${Object.keys(style.sources).join(', ')})`);
-            if (l?.type === 'symbol' && !style.glyphs && l.layout?.['text-field']) E(styleRef, '$.glyphs', `symbol layer "${l.id}" has text but the style has no "glyphs" URL`, 'restore "glyphs" from the starter style');
           });
         }
       }
@@ -350,8 +366,8 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
         if (s.size !== undefined && !['s', 'm', 'l'].includes(s.size) && !(isNum(s.size) && s.size >= 16 && s.size <= 64)) E(CFG, `${p}.style.size`, `size must be "s", "m", "l" or a pixel diameter 16-64`, '');
         if (s.opacity !== undefined && (!isNum(s.opacity) || s.opacity < 0 || s.opacity > 1)) E(CFG, `${p}.style.opacity`, 'opacity must be 0-1', '');
         if (s.width !== undefined && (!isNum(s.width) || s.width <= 0 || s.width > 40)) E(CFG, `${p}.style.width`, 'width must be a number of pixels (1-40)', '');
-        const kw = s.color === 'walk' || s.color === 'letter';
-        if (s.color !== undefined && !kw && !isColor(s.color)) E(CFG, `${p}.style.color`, `${JSON.stringify(s.color)} is not a colour`, 'use a CSS colour ("#16a34a", "green", "rgb(22,163,74)"), "{property}" for a colour stored on each feature, "walk" (the theme\'s walk ink) or "letter" (a layer linkedTo the options)');
+        const kw = s.color === 'walk' || s.color === 'letter' || (l.type === 'route' && s.color === 'route');
+        if (s.color !== undefined && !kw && !isColor(s.color)) E(CFG, `${p}.style.color`, `${JSON.stringify(s.color)} is not a colour`, 'use a CSS colour ("#16a34a", "green", "rgb(22,163,74)"), "{property}" for a colour stored on each feature, "route" on route layers, "walk" (the theme\'s walk ink) or "letter" (a layer linkedTo the options)');
         if (kw && !['lines', 'route', 'areas'].includes(l.type)) W(CFG, `${p}.style.color`, `"${s.color}" only applies to lines, route and areas layers`, 'use a CSS colour here');
         if (s.color === 'letter' && !l.linkedTo) W(CFG, `${p}.style.color`, '"letter" needs "linkedTo" (the options layer)', 'add "linkedTo": "<options layer>" or use "walk"');
         if (s.emoji !== undefined && (typeof s.emoji !== 'string' || [...s.emoji].length > 8)) E(CFG, `${p}.style.emoji`, 'emoji must be a short string (one emoji)', '');
@@ -424,6 +440,7 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   // data files nobody uses (usually: the agent forgot to add the layer to the config)
   try {
     const used = new Set(layers.map((l) => (typeof l?.data === 'string' ? path.normalize(l.data) : null)).filter(Boolean));
+    if (cfg.outdoor?.data === 'data/outdoor.geojson') used.add(path.normalize(cfg.outdoor.data));
     if (cfg.air?.data) used.add(path.normalize(cfg.air.data));
     for (const f of fs.readdirSync(path.join(dir, 'data'))) {
       if (!f.endsWith('.geojson')) continue;
@@ -516,14 +533,61 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   }
   if (cfg.plan !== undefined) {
     const days = cfg.plan?.days;
+    const hikes = cfg.plan?.kind === 'hikes', alternatives = cfg.plan?.kind === 'routes';
+    if (alternatives && !days?.length) E(CFG, '$.plan.days', 'provide at least one route', 'name each route and its shared destination');
+    const destination = alternatives && dayStops(days?.[0]).at(-1);
+    if (hikes && (!days?.length || days.length > 3)) E(CFG, '$.plan.days', 'compare one to three hikes', 'run uw hikes with the verified guides');
+    const walks = dayWalks(days, layers, (id) => featuresByLayer.get(id));
+    const sitePath = /^[\w./-]+$/.test(args._[0]) ? args._[0] : `"${shellWord(args._[0])}"`;
     // a day names a place no longer on the map (uw stay's picks took the place of the area the days started at)
     const replan = `the days name a place no longer on the map: plan them again, uw plan ${args._[0]} …`;
     if (!Array.isArray(days)) E(CFG, '$.plan.days', 'plan.days must be an array', '');
     else days.forEach((d, i) => {
       const p = `$.plan.days[${i}]`;
-      if (!d?.title) W(CFG, `${p}.title`, 'day without title', 'add "title": "Day 1 · Arrive"');
+      if (!alternatives && !d?.title) W(CFG, `${p}.title`, 'day without title', 'add "title": "Day 1 · Arrive"');
       if (d?.focus !== undefined) ref(d.focus, CFG, `${p}.focus`, 'focus', replan);
       if (d?.route !== undefined && !byId.has(d.route)) E(CFG, `${p}.route`, `route "${d.route}" is not a layer id`, `make one: uw route ${args._[0]} --layer ${d.route} --from … --to …`);
+      // A hand edit can leave a completed loop in the old visit order. Avoid inferring intent for
+      // custom geometry, point-to-point routes, shared layers or collections of alternatives.
+      const linked = byId.get(d?.route);
+      const routes = featuresByLayer.get(d?.route);
+      if (alternatives) {
+        const last = dayStops(d).at(-1);
+        if (typeof d?.title !== 'string' || !d.title.trim()) E(CFG, p + '.title', 'name each route', 'for example, "Walk" or "Bike"');
+        if (linked?.type !== 'route' || routes?.length !== 1 || routes[0].geometry?.type !== 'LineString' ||
+            days.some((other, j) => i !== j && d?.route === other?.route))
+          E(CFG, p + '.route', 'each alternative needs its own route layer with one line', 'link a separate route for each option');
+        if (!last || !destination || last.layer !== destination.layer || String(last.id) !== String(destination.id) ||
+            byId.get(last.layer)?.type !== 'points')
+          E(CFG, p + '.items', 'routes need a shared last stop', 'finish every route with the same point reference');
+      }
+      if (hikes) {
+        const f = routes?.[0], problem = hikeProblem(d?.hike, f?.geometry);
+        if (problem) E(CFG, p + '.hike', problem, 'use uw hikes with the guide and its track');
+        if (linked?.type !== 'route' || routes?.length !== 1 || f?.properties?.mode !== 'foot' || f?.geometry?.type !== 'LineString' ||
+            f.geometry.coordinates?.length < 3 || days.some((other, j) => i !== j && d?.route === other?.route) ||
+            ['distance_km', 'duration_min'].some(k => f.properties[k] !== d.hike?.[k]))
+          E(CFG, p + '.route', 'a hike needs its own continuous foot track matching the guide facts', 'rebuild the shortlist with uw hikes');
+      }
+      if (d?.focus && !d.depart && linked?.type === 'route' && !linked.linkedTo && uwByLayer.get(d.route)?.cmd === 'route'
+          && routes?.length === 1 && !days.some((day, j) => i !== j && day?.route === d.route)) {
+        const ids = loopIds(routes[0]);
+        const pins = [d.focus, ...dayStops(d)];
+        const line = routes[0]?.geometry?.coordinates;
+        if (ids && pins.length > 1 && pins.every((r) => byId.get(r.layer)?.type === 'points')
+            && (ids.length !== pins.length || pins.some((pin, j) => String(pin.id) !== ids[j]))) {
+          W(CFG, `${p}.route`, `route "${d.route}" no longer follows day ${i + 1}'s base and visits in order`,
+            `uw route ${sitePath} --day ${i + 1} --mode ${routes[0].properties.mode}`);
+        } else if (!routeChoices(cfg.plan) && ids?.length > 2 && routes[0].properties.mode === 'bike'
+            && Array.isArray(line) && line.every(isLngLat)) {
+          const { at, metres } = longestRetrace(line);
+          if (metres >= 250) W(CFG, `${p}.route`,
+            `day ${i + 1}'s bike loop retraces about ${Math.round(metres / 10) * 10} m starting ${(at / 1000).toFixed(2)} km into the ride`,
+            'Check Preview ride. For a missed crossing, add a real stop beyond it and reroute.');
+        }
+      }
+      if (walks.has(i)) W(CFG, `${p}.route`, `route "${walks.get(i)}" visits day ${i + 1}'s places in order but is not linked in the plan`,
+        `uw set ${sitePath} plan:day${i + 1} --route ${walks.get(i)}`);
       if (d?.time !== undefined && (!isNum(d.time) || d.time < 0 || d.time > 24)) E(CFG, `${p}.time`, 'time must be an hour 0-24', '');
       if (d?.time_hint !== undefined && typeof d.time_hint !== 'boolean') E(CFG, `${p}.time_hint`, 'time_hint must be true or false (true: the hour only sets the light, no clock time is shown)', '');
       if (d?.depart !== undefined && typeof d.depart !== 'boolean') E(CFG, `${p}.depart`, 'depart must be true or false (true: the day the traveller leaves; nothing is planned on it)', '');
@@ -545,7 +609,7 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
       // a day with sourced places that still reads "Day in Porto; night 2 of 3" tells the traveller nothing
       if (typeof d?.text === 'string' && /^Day in .+; night \d+ of \d+\.$/.test(d.text.trim()) && Array.isArray(d.items) && d.items.some((it) => it?.ref && typeof it?.url === 'string' && !/^Base: /.test(String(it.text || ''))))
         W(CFG, `${p}.text`, 'day text is still "Day in …" although the day has sourced places', `say what the day is for from those places (uw plan ${args._[0]} … --sights sights,food writes it from them, or write it: ≤ 140 characters, nothing their pages do not say)`);
-      if (typeof d?.text === 'string' && d.text.trim() && !isPlanSkeletonText(d.text) && !(Array.isArray(d.items) && d.items.some((it) => typeof it?.url === 'string')))
+      if (!routeChoices(cfg.plan) && typeof d?.text === 'string' && d.text.trim() && !isPlanSkeletonText(d.text) && !(Array.isArray(d.items) && d.items.some((it) => typeof it?.url === 'string')))
         W(CFG, `${p}.text`, 'day text with no sourced item that day: a reader cannot check it', `pin the place its page names (uw add-point ${args._[0]} --layer sights|food|daytrips … --props-file - with {"stop":…,"source_url":…}) and add it as a ref item, or cut the claim; never copy the text into an item`);
     });
     // a prose item (no ref) that repeats a day's text is a copy, and goes stale when that text is rewritten
@@ -562,7 +626,7 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
         'remove it, or pin the place it names (uw add-point … then a ref item); when you rewrite a day, rewrite or remove its items in the same edit');
     }));
     // a place far from its day's other places, or nearer another day's: the day zigzags across town
-    if (Array.isArray(days)) {
+    if (!routeChoices(cfg.plan) && Array.isArray(days)) {
       const find = (r) => (featuresByLayer.get(r.layer) || []).find((f) => String(f?.properties?.id) === r.id) || null;
       for (const w of dayPlaceWarnings(cfg.plan, find)) {
         W(CFG, `$.plan.days[${w.day}].items[${w.item}]`, `day places: ${dayPlaceLine(w, days)}`,
@@ -578,7 +642,7 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
           `keep them on one day: uw plan ${args._[0]} … again (it keeps the day the person described: --day, on a day to see at their stop that no other described day has), or move each item to that day and reword both days' texts; with no such day, give the stop a night more, or say in the reply which are not on the plan`);
       }
     }
-    if (Array.isArray(days)) {
+    if (!routeChoices(cfg.plan) && Array.isArray(days)) {
       const gaps = emptyPlanDays(cfg.plan);
       // a plan made with --sights is a trip about what to see each day: a full day with nothing sourced on it is not
       // finished, just as an expected stop that is not on the map is not (a 28 Oct drive replied with its days empty)
@@ -792,7 +856,16 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
         && (f.properties.stop != null ? String(f.properties.stop) === id : nightStops.length === 1)).map((f) => ({ sl, pr: f.properties })));
       // a place to stay is lodging, or what uw stay found: an area, a square or a landmark only says where to stay
       if (mine.some((x) => isPlaceToStay(x.pr)) || lookedAsFarAsItGoes(looked[id])) continue;
-      const areas = mine.map((x) => ({ sl: x.sl, ref: `${x.sl}:${x.pr.id}`, name: String(x.pr.name_en || x.pr.name || x.pr.id) }));
+      // A traveller's room may be near a public landmark. Only the exact starting pin is exempt
+      // from the hotel search. Keep checking lodging layers, other pins and any area claims below.
+      const start = ({ sl, pr }) => !staysBy(sl) && planDays.some((d) => d?.focus?.layer === sl
+        && d.focus.id != null && String(d.focus.id) === String(pr.id));
+      const arranged = s.pr.stay_arranged === true;
+      const candidates = arranged ? mine.filter((x) => !start(x)) : mine;
+      if (arranged && !candidates.length) continue;
+      const areas = candidates.map((x) => ({ sl: x.sl, ref: `${x.sl}:${x.pr.id}`, name: String(x.pr.name_en || x.pr.name || x.pr.id) }));
+      const ownRoom = mine.length && mine.every(start)
+        ? `Only if the traveller said they already have a room here, keep nights and run uw set "${shellWord(site)}" "${shellWord(s.lid + ':' + id)}" --props '{"stay_arranged":true}' instead of a hotel search. Otherwise, ` : '';
       // one stop: days in one place, its stays in the area to stay in ("One base" step 2); a trip's stop: by its point
       const oneBase = nightStops.length === 1 && !(s.pr.kind === 'train_station' || s.pr.station_of);
       const layerArg = areas.length && areas[0].sl !== 'stays' ? ` --layer ${areas[0].sl}` : '';
@@ -805,7 +878,7 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
       // none at all is warned (a person may have a place of their own); an area pinned instead of looking fails
       (areas.length ? level : W)(byId.get(s.lid)?.data || CFG, `$.features[?(@.properties.id=="${id}")]`,
         `places to stay: ${s.name} (${s.nights} night${s.nights === 1 ? '' : 's'}) has ${areas.length ? `only the area${areas.length > 1 ? 's' : ''} ${areas.map((a) => a.name).join(', ')} to stay in` : 'none'}, and uw stay ${wider ? `found none within ${looked[id].radius} m of it` : 'has not looked for any there'}`,
-        `${look}${wider ? '' : ` (hotels unless the person asked for hostels; ${oneBase ? 'reference/itinerary.md "One base" step 2' : 'reference/several-stops.md step 3'})`}, then uw plan ${site} … --stays ${areas[0]?.sl || 'stays'} again: each day starts at the first stay. ${noneFound}`);
+        `${ownRoom}${look}${wider ? '' : ` (hotels unless the person asked for hostels; ${oneBase ? 'reference/itinerary.md "One base" step 2' : 'reference/several-stops.md step 3'})`}, then uw plan ${site} … --stays ${areas[0]?.sl || 'stays'} again: each day starts at the first stay. ${noneFound}`);
     }
     // an area pinned as the place to stay says why only from a page uw cite read that names it
     for (const sl of stayLayers) for (const f of featuresByLayer.get(sl) || []) {
@@ -868,6 +941,9 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
       const p = `$.notes[${i}]`;
       if (!n?.text) W(CFG, `${p}.text`, 'note without text', '');
       else if (String(n.text).length > 70) W(CFG, `${p}.text`, `note is ${String(n.text).length} characters: bubbles show 2 short lines (~50 characters), the rest only when tapped`, 'shorten it; put the detail in the feature\'s "note" (shown on its card)');
+      if (n?.street_view !== undefined && (typeof n.street_view !== 'string' || !n.street_view.trim())) {
+        E(CFG, p + '.street_view', 'street_view must name the approach landmark', 'use a short name such as "East entrance"');
+      }
       if (Array.isArray(n?.at)) {
         if (!isLngLat(n.at) || (n.at[0] === 0 && n.at[1] === 0)) {
           const swapped = isLngLat([n.at[1], n.at[0]]) && Math.abs(n.at[0]) <= 90;
@@ -959,7 +1035,7 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   // pass or fail, the days the map's Plan tab has now, for the reply to copy: a reply once named a place "not checked"
   // that the plan linked to its page, and left out a place the plan had on its first day
   const pinName = (r) => { const p = (featuresByLayer.get(r.layer) || []).find((f) => String(f?.properties?.id) === String(r.id))?.properties; return p?.name_en || p?.name; };
-  daysNow = cfg.plan && Array.isArray(cfg.plan.days) && cfg.plan.days.length ? daysAsTheyStand(cfg.plan, pinName) : null;
+  daysNow = cfg.plan && !routeChoices(cfg.plan) && Array.isArray(cfg.plan.days) && cfg.plan.days.length ? daysAsTheyStand(cfg.plan, pinName) : null;
   return finish();
 
   // ---------------------------------------------------------------------------
@@ -980,6 +1056,20 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
       if (!f.geometry) { lim(() => E(file, `${p}.geometry`, 'missing geometry', 'remove the feature or regenerate the file')); return; }
       if (okGeom.length && !okGeom.includes(f.geometry.type)) lim(() => E(file, `${p}.geometry.type`, `${f.geometry.type} in a "${l.type}" layer (expects ${okGeom.join('/')})`, `change the layer type in ${CFG} or use the right file`));
       const props = f.properties || {};
+      if (f.geometry.type === 'Point' && cfg.version === 2) {
+        if (props.gallery !== undefined) {
+          const photos = props.gallery;
+          if (!Array.isArray(photos) || photos.length > MAX_PHOTOS)
+            lim(() => E(file, p + '.properties.gallery', 'expected a list of up to ' + MAX_PHOTOS + ' photos', ''));
+          else photos.forEach((photo, i) => {
+            if (!validPhoto(photo)) lim(() => E(file, p + '.properties.gallery[' + i + ']', 'invalid photo', 'provide url, alt, credit and an HTTPS source page'));
+          });
+        }
+        if (props.gallery_url !== undefined && !placeMedia(props).galleryUrl)
+          lim(() => E(file, p + '.properties.gallery_url', 'invalid venue gallery link', "supply the HTTPS URL of the venue's own photo page"));
+        if ((props.reviews_url !== undefined || props.reviews_source !== undefined) && !placeMedia(props).reviews)
+          lim(() => E(file, p + '.properties.reviews_url', 'incomplete review link', 'supply an HTTPS reviews_url and a short reviews_source'));
+      }
       if (props.id === undefined || props.id === null || props.id === '') lim(() => E(file, `${p}.properties.id`, 'feature without id', 'every feature needs a unique properties.id (scripts add them)'));
       else {
         const id = String(props.id);
@@ -1034,6 +1124,27 @@ function suggestCmd(l) {
   if (l.role === 'verdict') return 'areas';
   return { points: 'places', heat: 'places', lines: 'lines', route: 'route', areas: 'isochrone', grid: 'feel', legs: 'legs' }[l.type] || 'places';
 }
+
+// An immediate retrace has the same vertices on either side of the turn, in reverse order.
+// Ignore duplicate leg endpoints. Mirror known radii (Manacher's algorithm) to stay linear
+// even on a line that goes back and forth many times.
+function longestRetrace(line) {
+  const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+  const points = line.filter((p, i) => !i || !same(p, line[i - 1]));
+  const distance = new Float64Array(points.length), radius = new Uint32Array(points.length);
+  for (let i = 1; i < points.length; i++) distance[i] = distance[i - 1] + haversine(points[i - 1], points[i]);
+  let center = 0, right = 0, at = 0, metres = 0;
+  for (let i = 1; i + 1 < points.length; i++) {
+    let r = i < right ? Math.min(right - i, radius[2 * center - i]) : 0;
+    while (i > r && i + r + 1 < points.length && same(points[i - r - 1], points[i + r + 1])) r++;
+    radius[i] = r;
+    if (i + r > right) { center = i; right = i + r; }
+    const length = distance[i + r] - distance[i];
+    if (length > metres) { at = distance[i]; metres = length; }
+  }
+  return { at, metres };
+}
+
 function walk(g, fn) {
   if (!g) return;
   if (g.type === 'GeometryCollection') { (g.geometries || []).forEach((x) => walk(x, fn)); return; }
@@ -1093,6 +1204,7 @@ export function sourcesCited(cfg, featuresByLayer, shown = {}) {
   // a day's item names its place's page (a pinned place: counted above) or a page of its own (a place no lookup pinned)
   for (const d of Array.isArray(cfg?.plan?.days) ? cfg.plan.days : []) for (const it of Array.isArray(d?.items) ? d.items : []) if (!it?.ref && (it?.url || it?.source)) tally(cites(it.source, it.url));
   for (const r of Array.isArray(shown.records) ? shown.records : []) tally([publisherOf(r?.prov?.source_label || r?.prov?.source)]);
+  if (cfg.outdoor) tally(['OpenStreetMap']);
   if (shown.air) tally([publisherOf(shown.air)]);
   // a credit ("Street photos: Panoramax contributors (CC BY-SA 4.0)") by its publisher's name
   if (shown.photos) tally([publisherOf(String(shown.photos).replace(/<[^>]*>/g, ' ').replace(/^[^:]{1,30}:\s*/, '').replace(/\bcontributors\b/gi, ''))]);

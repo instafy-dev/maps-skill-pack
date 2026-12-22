@@ -16,9 +16,9 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { previewSite } from './preview-fixture.mjs';
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// the example sites are kept out of this repository (too large); tests that open one skip without them
-const NO_EXAMPLES = fs.existsSync(path.join(HERE, '..', 'examples')) ? false : 'needs examples/ (not in this repository)';
 const SKILL = path.join(HERE, '..', 'skills', 'interactive-map');
 const { loadPlaywright, launchChromium, createStaticServer, listen } = await import(pathToFileURL(path.join(SKILL, 'scripts', 'lib', 'cmd-serve.mjs')).href);
 const F = await import(pathToFileURL(path.join(SKILL, 'starter', 'engine', 'follow.js')).href);
@@ -29,16 +29,6 @@ try { pw = await loadPlaywright(); } catch { pw = null; }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uw-follow-'));
 const closers = [];
 after(async () => { for (const c of closers.reverse()) { try { await c(); } catch {} } fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
-
-// a real example with the pack's current engine (not the example's own copy)
-function site(name, edit = null) {
-  const dir = path.join(tmp, name);
-  fs.cpSync(path.join(HERE, '..', 'examples', name), dir, { recursive: true, filter: (p) => !/[/\\](snapshots|\.uwcache)([/\\]|$)/.test(p) });
-  fs.rmSync(path.join(dir, 'engine'), { recursive: true, force: true });
-  fs.cpSync(path.join(SKILL, 'starter', 'engine'), path.join(dir, 'engine'), { recursive: true });
-  if (edit) { const f = path.join(dir, 'map.config.json'); fs.writeFileSync(f, JSON.stringify(edit(JSON.parse(fs.readFileSync(f, 'utf8'))))); }
-  return dir;
-}
 
 const FIX = { latitude: 25.0412, longitude: 121.5437 };
 // the parent: two frames of one site and a relay that behaves like Studio's follow mode
@@ -69,8 +59,7 @@ const PARENT = (src, siteOrigin) => `<!doctype html><meta charset="utf-8"><title
   window.followAgain = () => { window.relay = true; const v = window.views.at(-1); to(B, { type: 'apply-view', seq: v.seq, payload: v.payload, from: KIM, smooth: false }); };
 </script>`;
 
-async function setup(browser, name, edit) {
-  const dir = site(name, edit);
+async function setup(browser, dir) {
   const siteServer = createStaticServer(dir);
   const sitePort = await listen(siteServer, 0, '127.0.0.1');
   closers.push(() => new Promise((r) => siteServer.close(r)));
@@ -103,10 +92,10 @@ async function until(fn, ms = 8000, what = 'condition') {
   for (;;) { last = await fn(); if (last) return last; if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 100)); }
 }
 
-test('a phone presents, a desktop follows: same state and area, a ripple, no echo, location left out, interact stops it', { skip: NO_EXAMPLES || (pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)'), timeout: 180000 }, async () => {
+test('a phone presents, a desktop follows: same state and area, a ripple, no echo, location left out, interact stops it', { skip: pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)', timeout: 180000 }, async () => {
   const browser = await launchChromium(pw);
   closers.push(() => browser.close());
-  const { ctx, page, a, b, errors } = await setup(browser, 'taipei-stay');
+  const { ctx, page, a, b, errors } = await setup(browser, previewSite(tmp, 'stay'));
   const acks = await page.evaluate(() => window.acks);
   for (const k of ['a', 'b']) for (const s of ['view', 'tap']) assert.ok(acks[k]?.supports?.includes(s), `${k} ack lists ${s}`);
   assert.equal(await a.evaluate(() => window.uw.state.side), false, 'a is the phone sheet');
@@ -137,7 +126,8 @@ test('a phone presents, a desktop follows: same state and area, a ripple, no ech
   await until(async () => {
     [va, vb] = [await a.evaluate(() => window.uw.view()), await b.evaluate(() => window.uw.view())];
     ov = va.cam && vb.cam ? overlap(va.cam.b, vb.cam.b) / area(va.cam.b) : 0;
-    return ov >= 0.9;
+    // A wide, still-animating frame can already contain the whole target.
+    return ov >= 0.9 && area(vb.cam.b) / area(va.cam.b) < 4;
   }, 4000, 'the follower to show the presenter\'s area').catch(() => {});
   assert.ok(ov >= 0.9, `≥ 90% of the presenter's area is on the follower's screen: ${ov.toFixed(3)} ${JSON.stringify([va?.cam, vb?.cam])}`);
   assert.ok(area(vb.cam.b) / area(va.cam.b) < 4, 'and the follower is not zoomed far out');
@@ -207,11 +197,10 @@ test('a phone presents, a desktop follows: same state and area, a ripple, no ech
   await ctx.close();
 });
 
-test('a plan day and the Plan tab follow too (a walk planned over three days)', { skip: NO_EXAMPLES || (pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)'), timeout: 120000 }, async () => {
+test('a plan day and the Plan tab follow too (a walk planned over three days)', { skip: pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)', timeout: 120000 }, async () => {
   const browser = await launchChromium(pw);
   closers.push(() => browser.close());
-  // daan-coffee-walk, its one day repeated three times (taiwan-loop needs its terrain tiles to get ready offline)
-  const { ctx, page, a, b, errors } = await setup(browser, 'daan-coffee-walk', (c) => ({ ...c, plan: { ...c.plan, days: [0, 1, 2].map((i) => ({ ...c.plan.days[0], title: `Day ${i + 1}` })) } }));
+  const { ctx, page, a, b, errors } = await setup(browser, previewSite(tmp, 'coffee', 3));
   await page.evaluate(() => window.present(true));
   await until(() => page.evaluate(() => window.views.length > 0), 5000, 'the first view');
   await a.evaluate(() => { window.uw.ui.openSheet('plan'); window.uw.setDay(2); });

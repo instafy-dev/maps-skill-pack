@@ -68,14 +68,14 @@ test('kindLabel: the plain words for the kinds of places a trip goes to stay', (
   assert.equal(kindLabel('subway'), 'Metro');
 });
 
-// The drive's Map key, under Sources: "© OpenStreetMap contributors · OpenFreeMap · © OpenMapTiles · © OpenStreetMap
+// The Layers tab under Sources showed "© OpenStreetMap contributors · OpenFreeMap · © OpenMapTiles · © OpenStreetMap
 // contributors (ODbL) · Walking times: …": the basemap's credit, then `uw stay`'s with its licence.
 test('uniqueCredits: each credit once, whatever its link, case or licence in brackets', () => {
   const OSM = '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>';
   const got = uniqueCredits([OSM, 'OpenFreeMap', '© OpenStreetMap contributors (ODbL)', 'Walking times: OSRM (FOSSGIS) on OpenStreetMap', '© OpenStreetMap contributors', '', null]);
   assert.deepEqual(got, [OSM, 'OpenFreeMap', 'Walking times: OSRM (FOSSGIS) on OpenStreetMap']);
   const engine = fs.readFileSync(path.join(ENGINE, 'engine.js'), 'utf8');
-  assert.match(engine, /list\.innerHTML = uniqueCredits\(srcs\)/, 'the Map key\'s Sources');
+  assert.match(engine, /list\.innerHTML = uniqueCredits\(srcs\)/, 'Sources in the Layers tab');
   assert.match(engine, /const custom = uniqueCredits\(\[OSM, \.\.\.\(E\.config\.attribution \|\| \[\]\)\]\)/, 'the map\'s ⓘ');
 });
 

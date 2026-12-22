@@ -101,7 +101,9 @@ test('phone sheet: the list\'s end is set for the snap at once, and slides with 
     assert.equal(body.style.paddingBottom, 'calc(0px + var(--sab) + 16px)');
     ui.setSnap('peek');
     assert.equal(end(), 'calc(483px + var(--sab))', 'peek: below the tab bar and its gap');
+    assert.equal(body.style.paddingBottom, 'calc(455px + var(--sab) + 12px)', 'peek padding fits below the tabs');
     ui.setSnap('half');
+    assert.equal(body.style.paddingBottom, 'calc(215px + var(--sab) + 16px)', 'raised list keeps its full fade');
     assert.equal(end(), 'calc(215px + var(--sab))');
     ui.setSnap('full', false);
     assert.equal(end(), 'calc(0px + var(--sab))');
@@ -334,7 +336,7 @@ test('select event: the name the map shows (name_en unless labels are local), no
 test('locale sv: tabs, the verdict and `uw question` phrases are Swedish; English stays the default', async () => {
   const { word } = await eng('util.js');
   assert.deepEqual(['places', 'layers', 'compare', 'verdict'].map((k) => word('sv', k)), ['Platser', 'Lager', 'Jämför', 'Omdöme']);
-  assert.deepEqual(['places', 'layers', 'compare', 'verdict'].map((k) => word('en', k)), ['Places', 'Map key', 'Compare', 'Verdict']);
+  assert.deepEqual(['places', 'layers', 'compare', 'verdict'].map((k) => word('en', k)), ['Places', 'Layers', 'Compare', 'Verdict']);
   assert.equal(word('de', 'compare'), 'Compare');
   const { Question } = await eng('question.js');
   const feats = [{ type: 'Feature', geometry: { type: 'Point', coordinates: [121.5, 25.05] }, properties: { id: 'a', name: 'Alpha', walk_min_mrt: 3 } },

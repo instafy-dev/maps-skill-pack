@@ -166,6 +166,21 @@ test('host path: every location-error code becomes its own friendly toast and en
   assert.deepEqual(s.errors.map(([k]) => k), ['stopped', 'stopped']);
 });
 
+test('host path: navigation and screen hold are independent, explicit watch hints', () => {
+  const h = hosted();
+  const request = (options) => {
+    h.loc.locate(options);
+    return h.requests().at(-1)[0].payload;
+  };
+  for (const hint of ['navigation', 'keepScreenAwake']) {
+    assert.equal(request({ watch: false, [hint]: true })[hint], undefined);
+    assert.equal(request({ watch: true })[hint], undefined);
+    assert.equal(request({ watch: true, [hint]: 'true' })[hint], undefined);
+    const payload = request({ watch: true, [hint]: true });
+    assert.deepEqual(payload, { id: payload.id, watch: true, highAccuracy: true, [hint]: true });
+  }
+});
+
 test('host path: a watch streams fixes until location-stop from the host; our own stop tells the host', () => {
   const h = hosted();
   const id = h.loc.locate({ watch: true, highAccuracy: false });
@@ -216,26 +231,27 @@ test('host path: a second tap while the first ask waits reuses it; a host that n
 test('host path: answers on the host\'s MessagePort or uw.ingest reach the locator; from the parent frame only host.js routes them', async () => {
   const { Bind } = await mod('bind.js');
   const got = [];
-  const bind = new Bind({ hostLocation: (d) => got.push(d), command: () => {} });
+  const link = new H.HostLink({ onLocation: d => got.push(d) });
+  const bind = new Bind({ hostMessage: d => link.accept(d) });
   for (const via of ['port', 'api', 'parent', 'sse']) for (const m of [answer('loc_a'), error('loc_a', 'denied'), stop('loc_a')]) bind.handle(m, via);
   assert.equal(got.length, 6);
-  // and the engine wires E.hostLocation to the same locator as host.js's onLocation
   const src = fs.readFileSync(path.join(ENGINE, 'engine.js'), 'utf8');
   assert.match(src, /onLocation: \(d\) => locator\.receive\(d\)/);
-  assert.match(src, /E\.hostLocation = \(d\) => locator\.receive\(d\)/);
+  assert.match(src, /E\.hostMessage = \(d\) => hostLink\.accept\(d\)/);
   assert.match(src, /new Locator\(\{\s*win: window, link: hostLink,/);
-  assert.match(src, /addEventListener\('pagehide', \(\) => locator\.stopAll\(\)\)/);
+  assert.match(src, /addEventListener\('pagehide', \(\) => \{[\s\S]{0,80}locator\.stopAll\(\)/);
 });
 
-test('standalone: no host, so navigator.geolocation as before (the browser\'s prompt, same options), friendly toasts on failure', () => {
+test('standalone: no host, so navigator.geolocation as before (the browser\'s prompt, fresh fix), friendly toasts on failure', () => {
   const f = fakeWin({ embedded: false });
   const fixes = []; const errors = [];
   const link = new H.HostLink({ win: f.win }).start();
-  const loc = new Locator({ win: f.win, link, onFix: (p, i) => fixes.push([p, i]), onError: (k, i) => errors.push([k, i]) });
+  const weak = [];
+  const loc = new Locator({ win: f.win, link, onFix: (p, i) => fixes.push([p, i]), onError: (k, i) => errors.push([k, i]), onWeakSignal: (id) => weak.push(id) });
   assert.equal(loc.mode, 'browser');
   const id = loc.locate({ watch: false, highAccuracy: true });
   assert.ok(id);
-  assert.deepEqual(f.geoCalls, [['get', { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 }]]);
+  assert.deepEqual(f.geoCalls, [['get', { enableHighAccuracy: true, timeout: 9000, maximumAge: 0 }]]);
   assert.equal(f.posted.length, 0, 'nothing goes to a parent');
   // a real GeolocationCoordinates keeps its fields on the prototype (a spread of it is {}): they must still arrive
   class GeolocationCoordinates { get latitude() { return COORDS.latitude; } get longitude() { return COORDS.longitude; } get accuracy() { return COORDS.accuracy; } get altitude() { return null; } get heading() { return null; } get speed() { return null; } }
@@ -256,7 +272,7 @@ test('standalone: no host, so navigator.geolocation as before (the browser\'s pr
   }
   // a watch uses watchPosition and stop clears it
   const w = loc.locate({ watch: true });
-  assert.equal(f.geoCalls.at(-1)[0], 'watch');
+  assert.deepEqual(f.geoCalls.at(-1), ['watch', { enableHighAccuracy: true, timeout: 9000, maximumAge: 0 }]);
   f.geolocation.last.ok({ coords: COORDS, timestamp: 6 });
   f.geolocation.last.ok({ coords: COORDS, timestamp: 7 });
   assert.deepEqual(fixes.slice(-2).map(([, i]) => i.first), [true, false]);
@@ -269,6 +285,10 @@ test('standalone: no host, so navigator.geolocation as before (the browser\'s pr
   assert.equal(fixes.length, 4);
   assert.equal(loc.stop(w), true);
   assert.deepEqual(f.geoCalls.at(-1), ['clear', 42]);
+  f.geolocation.last.bad({ code: 2 });
+  f.geolocation.last.bad({ code: 1 });
+  assert.deepEqual(weak, [w, w], 'report weak signal while live, ignore queued callbacks after stop');
+  assert.equal(errors.length, 1);
   const w2 = loc.locate({ watch: true });
   f.geolocation.last.bad({ code: 2 });
   assert.equal(loc.watching, false, 'before any fix, "unavailable" is the answer');
@@ -297,13 +317,15 @@ test('standalone too when a host layout says "host" but the page is not in a fra
 test('engine: the button goes through the locator; the "me" dot and fly-to are the same for both paths; no position on the bridge', () => {
   const src = fs.readFileSync(path.join(ENGINE, 'engine.js'), 'utf8');
   assert.doesNotMatch(src, /navigator\.geolocation/, 'only locate.js talks to the browser');
-  assert.match(src, /id: 'uw-locate'[\s\S]{0,200}locator\.locate\(\{ watch: false, highAccuracy: true \}\)\) ui\.toast\('Finding you…'/);
+  assert.match(src, /id: 'uw-locate'[\s\S]{0,300}locator\.locate\(\{ watch: false, highAccuracy: true \}\);\s*if \(locateOnce\) ui\.toast\('Finding you…'/);
   const me = src.slice(src.indexOf('function showMe('), src.indexOf('function buildFabs('));
-  assert.match(me, /new maplibregl\.Marker\(\{ element: h\('div\.uw-me'/);
-  assert.match(me, /if \(info\.first === false\) return;\s*zeroPadding\(\);[\s\S]{0,200}E\.map\.flyTo\(\{ center: ll, zoom: Math\.max\(E\.map\.getZoom\(\), 15\)/);
+  assert.match(me, /h\('div\.uw-me'[\s\S]{0,100}new maplibregl\.Marker\(/);
+  assert.match(me, /if \(info\.first === false\) return;[\s\S]{0,200}E\.map\.flyTo\(\{ center: ll, zoom: Math\.max\(E\.map\.getZoom\(\), 15\)/);
   assert.doesNotMatch(me, /emit/);
   assert.match(src, /onFix: \(pos, info\) => showMe\(pos, info\)/);
-  assert.match(src, /onError: \(kind\) => E\.ui\?\.toast\(locateMessage\(kind\), 5000\)/);
+  const handler = src.slice(src.indexOf('onError: (kind,'), src.indexOf('onStop: ({ id })'));
+  assert.match(handler, /kind === 'denied' && hostLink.name === 'studio'/);
+  assert.match(handler, /E\.ui\?\.toast\(locateMessage\(kind\), 5000\)/);
   const lsrc = fs.readFileSync(path.join(ENGINE, 'locate.js'), 'utf8');
   assert.doesNotMatch(lsrc, /import[^;]*bridge/, 'locate.js never uses the bridge');
   // uw.locate / uw.stopLocating for custom.js

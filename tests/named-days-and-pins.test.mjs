@@ -187,10 +187,11 @@ const uw = (args, { input = null, env: more = {} } = {}) => new Promise((resolve
   for (const k of ['UW_TURN_BUDGET', 'UW_TURN_GAP', 'UW_HANDOFF_STEP', 'UW_PLAN_DRAFT', 'INSTAFY_CACHE_DIR', 'INSTAFY_TURN_STARTED_AT', 'INSTAFY_TURN_DEADLINE', 'INSTAFY_TURN_CONTINUE_FILE', 'INSTAFY_STEP_TIMINGS_FILE', 'INSTAFY_JOB_DEADLINE', 'UW_RUN_ID']) delete env[k];
   Object.assign(env, more);
   const started = Date.now();
-  const p = spawn(process.execPath, [UW, ...args], { cwd: tmp, env });
+  // A fast usage error can exit before a redundant pipe write reaches the child.
+  const p = spawn(process.execPath, [UW, ...args], { cwd: tmp, env, stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
   let out = '', err = '';
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; });
-  p.stdin.end(input ?? '');
+  if (input != null) p.stdin.end(input);
   const t = setTimeout(() => p.kill(), 120000);
   p.on('close', (code) => { clearTimeout(t); let json = null; if (args.includes('--json')) { try { json = JSON.parse(out); } catch {} } resolve({ code, out, err, json, ms: Date.now() - started }); });
 });

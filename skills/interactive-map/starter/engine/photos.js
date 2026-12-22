@@ -3,7 +3,6 @@
 // row, and a full-screen viewer (360° photos in our WebGL viewer or a vendored pannellum; flat photos pinch-zoom).
 // Photo data comes from data/photos.json (written by `uw photos`). Never shows a farther or older photo silently.
 import { h, fmtMonth, safeUrl } from './util.js';
-import { createPano } from './pano.js';
 
 const ENGINE_BASE = new URL('./', import.meta.url).href;
 
@@ -39,7 +38,7 @@ export class Photos {
     return el;
   }
   /** Card block: thumbnail (16:9) + overlay + credit, or the honest "No street photo within 40 m" box. */
-  card(item, links = []) {
+  card(item, links = [], hasStreetView = false) {
     const e = this.entry(item.ref);
     if (!e) return null;
     const p = this.photo(item.ref);
@@ -51,6 +50,7 @@ export class Photos {
       img.addEventListener('error', () => { btn.classList.add('is-broken'); img.remove(); });
       return h('figure.uw-photo-fig', btn, this.credit(p));
     }
+    if (hasStreetView) return null;
     // one honest row, not a 16:9 placeholder: "📷 No street photo within 40 m (nearest 106 m) · Street View ↗"
     const r = Number(e.searched?.radius_m) || this.radius;
     const why = e.rejected_reason ? ` (${String(e.rejected_reason).slice(0, 60)})` : Number.isFinite(e.nearest_m) ? ` (nearest ${Math.round(e.nearest_m)} m)` : '';
@@ -79,25 +79,42 @@ export class Photos {
   hasAny(refs) { return refs.some((r) => this.entry(r)); }
 
   // ----- full-screen viewer -----
-  async open(item, p) {
+  async open(item, p, opener = document.activeElement) {
     this.close(true);
     const E = this.E;
     this.cur = { layer: item.layer, id: item.id, photo_id: p.id };
     const stage = h('div.uw-viewer-stage');
     const closeBtn = h('button.uw-viewer-close', { type: 'button', 'aria-label': 'Close photo' }, h('span', { 'aria-hidden': 'true' }, '✕'));
+    const stop = opener?.matches('.uw-street-open') && E.ui.root.querySelector('.uw-gps-stop');
+    const end = stop && h('button.uw-viewer-stop', { type: 'button', onClick: () => {
+      this.close(true);
+      stop.click();
+      E.locateButton?.focus({ preventScroll: true });
+    } }, 'Stop following');
     const title = h('div.uw-viewer-title', h('b', item.name || 'Street photo'), h('span', this.overlayText(p)));
-    const door = p.is_360 ? h('button.uw-viewer-door', { type: 'button' }, '🚪 Look at the door') : null;
+    const door = p.is_360 && Number.isFinite(p.yaw_to_item) ? h('button.uw-viewer-door', { type: 'button' }, opener?.classList.contains('uw-street-open') ? 'Face the landmark' : '🚪 Look at the door') : null;
     const open = safeUrl(p.viewer_url) ? h('a.uw-viewer-open', { href: safeUrl(p.viewer_url), target: '_blank', rel: 'noopener noreferrer' }, 'Open in Panoramax ↗') : null;
     const bar = h('div.uw-viewer-bar', this.credit(p, 'uw-viewer-credit'), open);
     const status = h('div.uw-viewer-status', { role: 'status' }, 'Loading photo…');
-    const el = h('div.uw-viewer', { role: 'dialog', 'aria-modal': 'true', 'aria-label': `Street photo near ${item.name || ''}` }, stage, status, h('div.uw-viewer-top', title, closeBtn), door, bar);
+    const el = h('div.uw-viewer', { role: 'dialog', 'aria-modal': 'true', 'aria-label': `Street photo near ${item.name || ''}` }, stage, status, h('div.uw-viewer-top', title, end, closeBtn), door, bar);
+    const background = [...E.ui.root.children].filter(child => !child.inert);
+    for (const child of background) child.inert = true;
     E.ui.root.append(el);
-    const v = this.viewer = { el, item, p, pano: null, onKey: null };
+    const v = this.viewer = { el, item, p, opener, background, pano: null, onKey: null };
     closeBtn.addEventListener('click', () => this.close());
-    v.onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); this.close(); } };
+    v.onKey = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); this.close(); }
+      if (e.key === 'Tab') {
+        const tabs = [...el.querySelectorAll('button, a[href], [tabindex="0"]')];
+        if (document.activeElement === (e.shiftKey ? tabs[0] : tabs.at(-1))) {
+          e.preventDefault();
+          (e.shiftKey ? tabs.at(-1) : tabs[0]).focus();
+        }
+      }
+    };
     document.addEventListener('keydown', v.onKey, true);
     try { history.pushState({ uwViewer: 1 }, ''); v.pushed = true; } catch { /* sandboxed */ }
-    v.onPop = () => { v.pushed = false; this.close(true); };
+    v.onPop = () => { v.pushed = false; this.close(); };
     window.addEventListener('popstate', v.onPop);
     requestAnimationFrame(() => el.classList.add('is-in'));
     closeBtn.focus({ preventScroll: true });
@@ -108,8 +125,10 @@ export class Photos {
     const failed = (e) => { status.hidden = false; status.textContent = 'The photo did not load. Open it in Panoramax instead.'; console.warn('[map] photo viewer:', e?.message || e); };
     if (p.is_360) {
       const want = this.cfg.viewer;
-      if (want === 'link') { this.close(); if (open) window.open(open.href, '_blank', 'noopener'); return; }
-      if (want === 'pannellum' && await this.loadPannellum()) {
+      if (want === 'link') { this.close(); if (open) window.open(open.href, '_blank', 'noopener,noreferrer'); return; }
+      const pannellum = want === 'pannellum' && await this.loadPannellum();
+      if (v !== this.viewer) return;
+      if (pannellum) {
         try {
           const div = h('div.uw-pano-pannellum'); stage.append(div);
           v.pnl = window.pannellum.viewer(div, { type: 'equirectangular', panorama: sd, yaw, hfov: 90, autoLoad: true, showControls: false, compass: false, crossOrigin: 'anonymous' });
@@ -118,12 +137,36 @@ export class Photos {
           return;
         } catch (e) { console.warn('[map] pannellum failed, using the built-in viewer:', e.message); stage.innerHTML = ''; }
       }
-      v.pano = createPano(stage, { src: sd, yaw, hfov: 90, onLoad: loaded, onError: failed });
+      try {
+        const { createPano } = await import('./pano.js');
+        if (v !== this.viewer) return;
+        v.pano = createPano(stage, { src: sd, yaw, hfov: 90, onLoad: loaded, onError: failed });
+      } catch (e) { if (v === this.viewer) failed(e); return; }
       door?.addEventListener('click', () => v.pano.lookAt(yaw, 0));
     } else {
-      const img = h('img.uw-viewer-img', { src: sd, alt: `Street photo near ${item.name || ''}`, referrerpolicy: 'no-referrer', decoding: 'async' });
-      img.addEventListener('load', loaded); img.addEventListener('error', failed);
-      stage.append(img);
+      // A street thumbnail is already decoded. Keep it visible while the
+      // larger version arrives, including when the connection drops mid-walk.
+      const thumb = opener?.matches('.uw-street-open') && opener.querySelector('img');
+      const img = h('img.uw-viewer-img', { alt: `Street photo near ${item.name || ''}`, referrerpolicy: 'no-referrer', decoding: 'async' });
+      if (thumb?.naturalWidth) {
+        const preview = h('canvas.uw-viewer-img', { width: thumb.naturalWidth, height: thumb.naturalHeight, role: 'img', 'aria-label': img.alt });
+        preview.getContext('2d').drawImage(thumb, 0, 0);
+        stage.append(preview);
+        status.hidden = true;
+      }
+      img.onload = async () => {
+        // load can fire a frame before an async image is ready to paint.
+        try { await img.decode?.(); } catch (e) { img.onerror(e); return; }
+        if (v !== this.viewer) return;
+        stage.replaceChildren(img);
+        loaded();
+      };
+      img.onerror = e => {
+        if (v !== this.viewer) return;
+        if (stage.firstChild) title.lastChild.append(' · Preview only');
+        else failed(e);
+      };
+      img.src = sd;
     }
   }
   loadPannellum() {
@@ -144,8 +187,13 @@ export class Photos {
     window.removeEventListener('popstate', v.onPop);
     try { v.pano?.destroy(); v.pnl?.destroy?.(); } catch { /* */ }
     v.el.remove();
+    for (const child of v.background) child.inert = false;
     if (v.pushed) { try { history.back(); } catch { /* */ } }
     this.E.emit('photo', { layer: v.item.layer, id: v.item.id, photo_id: v.p.id, action: 'close' });
-    if (!silent) this.E.ui.root.querySelector('.uw-photo')?.focus({ preventScroll: true });
+    if (!silent) {
+      const trigger = v.opener?.isConnected && v.opener !== document.body ? v.opener :
+        this.E.ui.guidanceTarget() || this.E.ui.root.querySelector('.uw-photo');
+      trigger?.focus({ preventScroll: true });
+    }
   }
 }

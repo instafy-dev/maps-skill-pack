@@ -24,6 +24,9 @@ import { uwCacheRoot } from './cmd-adapter.mjs';
 import { safeEnv } from './safe-env.mjs';
 import { hostRefusal, originRefusal, publicHostnames } from './host-check.mjs';
 import { ownSiteWrites, releaseSiteWrites } from './save-owner.mjs';
+import { coolKey } from '../../starter/engine/intent-key.mjs';
+import { dayStops } from '../../starter/engine/day-walk.mjs';
+export { coolKey };
 
 export const help = `host <site|gallery-dir> [--port 4173] [--host 127.0.0.1|0.0.0.0] [--confirm] [--log] [--no-save] [--json] [--detach | --stop]
   --detach / --stop as for serve (one background server per folder; host replaces a running serve).
@@ -75,14 +78,7 @@ function intentSchema() {
   return INTENT_SCHEMA;
 }
 const stamp = () => new Date().toISOString().slice(11, 19);
-/** The cooldown key, identical to the engine's (bind.js coolKey): an item's ref, else the params with coordinates
- *  rounded to ~50 m, so a long-press on another street is a new request and never meets a 429. */
-export function coolKey(name, ref, params) {
-  if (ref) return `${name}|${ref}`;
-  const norm = (v) => (Array.isArray(v) ? (v.length === 2 && v.every((x) => typeof x === 'number') ? v.map((x) => Math.round(x / 0.0005) * 0.0005).map((x) => +x.toFixed(4)) : v.map(norm))
-    : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter((k) => k !== 'refresh').map((k) => [k, norm(v[k])])) : v);
-  return `${name}|${JSON.stringify(norm(params || {}))}`;
-}
+const hostMessage = (type, payload) => ({ source: 'instafy-host', v: 2, type, ...payload, at: new Date().toISOString() });
 /** what other viewers may see of a job's params (where a map search ran), never more */
 const publicParams = (p) => Object.fromEntries(Object.entries(p || {}).filter(([k, v]) => ['at', 'radius_m', 'max'].includes(k) && (typeof v === 'number' || Array.isArray(v))));
 
@@ -143,6 +139,7 @@ class SiteHost {
   constructor(dir, prefix, opts) {
     this.dir = dir; this.prefix = prefix; this.opts = opts;
     this.events = []; this.seq = 0; this.clients = new Set();
+    this.awaitingPlan = new Set(); this.planTimer = null;
     this.jobs = new Map(); this.byIntent = new Map(); this.cooldown = new Map(); this.queue = []; this.running = 0; this.jobSeq = 0;
     this._bound = null; this._boundMtime = 0;
     this.token = null; // the admin token `instafy bind command` posts with (its .bind/admin-token)
@@ -207,14 +204,48 @@ class SiteHost {
 
   // --- events
   broadcast(type, payload) {
-    const msg = { source: 'instafy-host', v: 2, type, ...payload, at: new Date().toISOString() };
+    const msg = hostMessage(type, payload);
     const ev = { n: ++this.seq, type, data: JSON.stringify(msg) };
     this.events.push(ev);
     if (this.events.length > RING) this.events.shift();
     for (const res of this.clients) this.send(res, ev);
     return msg;
   }
-  send(res, ev) { try { res.write(`id: ${ev.n}\nevent: ${ev.type}\ndata: ${ev.data}\n\n`); } catch {} }
+  send(res, ev) {
+    const id = ev.n == null ? '' : `id: ${ev.n}\n`;
+    try { res.write(`${id}event: ${ev.type}\ndata: ${ev.data}\n\n`); } catch {}
+  }
+  // Only viewers that loaded a trip before it had days need an early reload. Share one stat per
+  // second while they wait, including a check on a new connection if planning finished during boot.
+  awaitFirstPlan(res) {
+    this.awaitingPlan.add(res);
+    if (this.planTimer) return;
+    const file = path.join(this.dir, 'map.config.json');
+    let version;
+    this.planTimer = setInterval(() => {
+      let st;
+      try { st = fs.lstatSync(file); } catch { return; }
+      const current = `${st.ino}:${st.mtimeMs}:${st.size}`;
+      if (!st.isFile() || current === version) return;
+      version = current;
+      const cfg = this.config();
+      if (cfg?.question || cfg?.compare) { this.awaitingPlan.clear(); this.stopPlanCheck(); return; }
+      if (!Array.isArray(cfg?.layers)) return;
+      const places = new Set(cfg.layers.filter((l) => l?.type === 'points' && l.id !== 'stays').map((l) => l.id));
+      if (!dayStops(cfg.plan?.days?.[0]).some((r) => places.has(r.layer))) return;
+      // Keep this out of the replay buffer and leave Last-Event-ID alone. Other viewers
+      // already have the plan, and the normal saved-change reload still goes to everyone.
+      const msg = hostMessage('command', { command: { name: 'reload', args: { firstPlan: true } } });
+      const ev = { type: 'command', data: JSON.stringify(msg) };
+      for (const client of this.awaitingPlan) this.send(client, ev);
+      this.awaitingPlan.clear();
+      this.stopPlanCheck();
+    }, 1000);
+  }
+  stopPlanCheck() {
+    clearInterval(this.planTimer);
+    this.planTimer = null;
+  }
   // every event says which intent, which item and (map searches) where: other viewers show the job as pending too
   jobEvent(job, type, payload = {}) {
     for (const id of job.ids) this.broadcast(type, { id, job: job.job, name: job.name, ref: job.ref, ui: job.ui, by: job.by, ...(job.ref ? {} : { params: publicParams(job.params) }), ...payload });
@@ -225,8 +256,12 @@ class SiteHost {
     const last = Number(req.headers['last-event-id'] ?? url.searchParams.get('last') ?? NaN);
     if (Number.isFinite(last)) for (const ev of this.events) if (ev.n > last) this.send(res, ev);
     this.clients.add(res);
+    if (url.searchParams.get('awaitPlan') === '1') this.awaitFirstPlan(res);
     const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 15000);
-    const bye = () => { clearInterval(ping); this.clients.delete(res); };
+    const bye = () => {
+      clearInterval(ping); this.clients.delete(res);
+      if (this.awaitingPlan.delete(res) && !this.awaitingPlan.size) this.stopPlanCheck();
+    };
     req.on('close', bye); res.on('error', bye);
     if (this.opts.log) this.log(`SSE viewer connected (${this.clients.size} open)${Number.isFinite(last) ? `, replay after #${last}` : ''}`);
   }
@@ -458,7 +493,7 @@ export async function host(argv) {
     const dir = maps.length === 1 ? shown(maps[0]) : '<its folder>';
     throw new UserError(`${args._[0]} holds no map (map.config.json) or bound site (bound.json), so uw host would put every file in it on the web. `
       + (maps.length
-        ? `${maps.length === 1 ? "The map's own folder" : "The maps' own folders"}: ${maps.slice(0, 3).map(shown).join(', ')}${maps.length > 3 ? ', …' : ''}. Serve ${maps.length === 1 ? 'that one' : 'the one the card is for (the folder uw new made)'}, from its folder: (cd ${dir} && instafy preview open --title "<title>" --serve-cmd "uw host . --port {port}" --start --json), or uw host ${dir} --detach.`
+        ? `${maps.length === 1 ? "The map's own folder" : "The maps' own folders"}: ${maps.slice(0, 3).map(shown).join(', ')}${maps.length > 3 ? ', …' : ''}. Serve ${maps.length === 1 ? 'that one' : 'the one the card is for (the folder uw new made)'}, from its folder: (cd ${dir} && instafy preview open --title "<title>" --serve-cmd "uw host . --port {port}" --shared-location --start --json), or uw host ${dir} --detach.`
         : 'There is no map below it: make one with uw new <dir> --asked "<place>, …", then serve that folder.'), 2);
   }
   if (args.detach) {

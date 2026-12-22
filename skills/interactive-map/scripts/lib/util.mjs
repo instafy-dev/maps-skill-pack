@@ -1,6 +1,7 @@
 // Shared helpers: argument parsing, output, file IO, geometry. Zero dependencies.
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 export class UsageError extends Error {
   constructor(msg) { super(msg); this.name = 'UsageError'; this.exitCode = 2; }
@@ -115,25 +116,30 @@ export function readJSON(file) {
 export function readJSONSafe(file) {
   try { return { value: readJSON(file) }; } catch (e) { return { error: e }; }
 }
-export function writeJSON(file, obj, { pretty = false } = {}) {
+function writeAtomic(file, body) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp-' + process.pid;
-  fs.writeFileSync(tmp, (pretty ? prettyJSON(obj) : JSON.stringify(obj)) + '\n');
-  fs.renameSync(tmp, file);
-  return fs.statSync(file).size;
+  const tmp = file + '.tmp-' + randomUUID();
+  const fd = fs.openSync(tmp, 'wx'); // Never follow a pre-existing link or reuse someone else's file.
+  try {
+    try { fs.writeFileSync(fd, body); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+  return Buffer.byteLength(body);
+}
+export function writeJSON(file, obj, { pretty = false } = {}) {
+  return writeAtomic(file, (pretty ? prettyJSON(obj) : JSON.stringify(obj)) + '\n');
 }
 // GeoJSON: one feature per line keeps diffs readable and files compact.
 export function writeGeoJSON(file, fc) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
   const parts = ['{"type":"FeatureCollection"'];
   for (const [k, v] of Object.entries(fc)) if (k !== 'type' && k !== 'features') parts.push(`,${JSON.stringify(k)}:${JSON.stringify(v)}`);
   parts.push(',"features":[\n');
   const feats = fc.features.map((f) => JSON.stringify(f));
   const body = parts.join('') + feats.join(',\n') + '\n]}\n';
-  const tmp = file + '.tmp-' + process.pid;
-  fs.writeFileSync(tmp, body);
-  fs.renameSync(tmp, file);
-  return Buffer.byteLength(body);
+  return writeAtomic(file, body);
 }
 export function exists(p) { try { fs.accessSync(p); return true; } catch { return false; } }
 export function fmtBytes(n) {
@@ -364,21 +370,22 @@ export function assembleRings(parts) {
   return rings;
 }
 
+// Space the separators between items, keeping commas inside strings intact.
+const inlineValue = x => Array.isArray(x) ? '[' + Array.from(x, inlineValue).join(', ') + ']' : JSON.stringify(x) ?? 'null';
+
 // Human-friendly JSON: 2-space indent, but short arrays/objects (coordinates, small style objects) on one line.
 export function prettyJSON(v, level = 0) {
   const pad = '  '.repeat(level), pad1 = '  '.repeat(level + 1);
   const inline = JSON.stringify(v);
   if (v === null || typeof v !== 'object') return inline;
   const flat = (x) => x === null || typeof x !== 'object' || (Array.isArray(x) && x.every((y) => y === null || typeof y !== 'object'));
-  // Space the separators, never the commas inside a string (for example a feature name or id).
-  const compact = (x) => Array.isArray(x) ? '[' + x.map(compact).join(', ') + ']' : JSON.stringify(x) ?? 'null';
   if (Array.isArray(v)) {
     if (!v.length) return '[]';
-    if (v.every(flat) && inline.length <= 100) return compact(v);
+    if (v.every(flat) && inline.length <= 100) return inlineValue(v);
     return '[\n' + v.map((x) => pad1 + prettyJSON(x, level + 1)).join(',\n') + '\n' + pad + ']';
   }
   const keys = Object.keys(v);
   if (!keys.length) return '{}';
-  if (inline.length <= 72 && Object.values(v).every(flat)) return '{ ' + keys.map((k) => `${JSON.stringify(k)}: ${compact(v[k])}`).join(', ') + ' }';
+  if (inline.length <= 72 && Object.values(v).every(flat)) return '{ ' + keys.map((k) => `${JSON.stringify(k)}: ${inlineValue(v[k])}`).join(', ') + ' }';
   return '{\n' + keys.map((k) => `${pad1}${JSON.stringify(k)}: ${prettyJSON(v[k], level + 1)}`).join(',\n') + '\n' + pad + '}';
 }

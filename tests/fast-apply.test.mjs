@@ -319,11 +319,19 @@ test('a background job runs outside the turn clock when a continuation turn can 
 // with a session and no exit code, and a turn that reads only the command's output sees just the output so far. `uw
 // wait` waited 50 s, so its "still running … run `uw wait <id>` again" never came within that wait. It now ends within
 // it, with that line.
-test('uw wait ends within a command tool\'s 30 s wait and says the job is still running', async () => {
+test('uw wait ends within a command tool\'s 30 s wait and says the job is still running', async (t) => {
   const cwd = fs.mkdtempSync(path.join(tmp, 'job-wait-'));
-  const slow = { UW_PHOTON: mock.url + '/hang', INSTAFY_LOOKUP_STATE: path.join(cwd, 'health.json') };
+  const hanging = await startMock();
+  const slow = { UW_PHOTON: hanging.url + '/hang', INSTAFY_LOOKUP_STATE: path.join(cwd, 'health.json') };
   const start = await uw(['geocode', 'Tokyo, Japan', '--timeout', '120', '--detach'], slow, cwd);
   const id = start.out.match(/started job (\S+):/)?.[1];
+  t.after(async () => {
+    // Let the detached lookup finish its health record before removing the workspace.
+    hanging.close();
+    if (!id) return;
+    const end = await uw(['wait', id, '--max', '10', '--json'], slow, cwd);
+    assert.equal(end.json?.finished, true, end.out + end.err);
+  });
   assert.ok(id, start.out + start.err);
   const w = await uw(['wait', id], slow, cwd);
   assert.equal(w.code, 75, w.out + w.err);

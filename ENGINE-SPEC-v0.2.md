@@ -439,13 +439,19 @@ For a selected option, using the active weights:
 ### 4.3 Card layout (replaces the v0 order for option and support cards)
 
 1. **Head:** letter chip (or badge), name, local name, licence chip (§8.3).
-2. **Doorstep photo** (§7) or the "No street photo within 40 m" box.
+2. Optional [place photos and reviews](skills/interactive-map/reference/config.md#place-photos-and-reviews) on points.
+   Thumbnails scroll horizontally. Tap one for a full-screen viewer. Back returns to the same place.
+   With no usable thumbnails, **Venue photos** links to an optional HTTPS `gallery_url` on the venue's site.
+   On default trip cards with photos, the route actions precede the stop note.
+   **Doorstep photo** (§7) or the "No street photo within 40 m" box.
 3. **Why lines.** Each line is one row: mark icon (✓ green-neutral `#15803d`, ✗ `#b45309`, never red), text, value,
    basis chip. The trade-off sentence follows.
 4. **Checked facts:** records rows (§9.7), with freshness badges and ↻.
 5. **Actions:** 👍 Pick, 👎 Nope, Walk it, then bound intents with `ui: card` (§9.1). Up to 4 visible, the rest
    under ⋯.
-6. **Link-outs row** (§5).
+6. **Link-outs row** (§5). On default trip place cards, directions and Street View share one row with ⋯.
+   Other links and secondary actions including chat, sources, voting and previews move into that menu.
+   Existing link lists, disabled links and explicit travel modes keep their configured behavior.
 7. **"All numbers ▾"**: the v0 metric bars, collapsed by default when why lines exist.
 8. **"How we know ▾":** one line per cited metric: label · method (`metrics.json[key].source` + scale) · basis ·
    as_of.
@@ -459,8 +465,8 @@ Context cards (dots) show the head, a one-line subtitle, the link-outs and the f
 
 ## 5. Link-outs
 
-The engine computes link-outs in `links.js` from the feature's coordinates and properties. It makes no network
-call and never embeds anything from Google or Apple.
+The engine computes link-outs in `links.js` from the feature's coordinates and properties without a network call.
+Google and Apple links open externally by default.
 
 ### 5.1 Inputs
 
@@ -501,10 +507,15 @@ to `https://maps.apple.com/?ll=<lat>,<lng>&z=19` and note it.
 - `directions.to: "here"` (default) means the item is the destination.
 - `from`, when set, is a ref resolved by the engine.
 - A layer can override with `layers[].links: false | ["google"]`.
+- Optional `links.streetviewEmbeds` maps `layer:pointId` to a public Google Street View share iframe's complete
+  `https://www.google.com/maps/embed?pb=…` source URL. It never enables a disabled `streetview` link.
 
 **Rendering:**
 - A horizontal row of ≥ 44 px chips with `target=_blank` and `rel="noopener noreferrer"`.
-- Each tap emits `link {layer, id, kind, url}`.
+- A configured scene replaces the external Street View control with a button. A tap opens the Google iframe
+  in a separate full-screen viewer without the map, live GPS or a page referrer. **Back to map** closes it.
+  **Open in Google Maps** provides an external fallback. A suitable Panoramax photo takes priority on approach.
+- `uw.links` and `link {layer, id, kind, url}` events retain the external destinations.
 - The v0 single "Open in Maps" action is replaced by this row whenever `links` resolves to anything. The default is
   on for v2 configs; v0 configs keep the old button.
 
@@ -715,7 +726,7 @@ uw photos <site> --layer hotels [--radius 40] [--instances osm-tw,xyz] [--max-ag
 - **Overlay**, bottom-left: `Jul 2026 · 12 m · ◐ 360°`, or `· facing away` when not facing. Night photos get 🌙.
 - **Credit** under the thumbnail: `© <author> · CC BY-SA 4.0 · Panoramax` linking `viewer_url`. Always visible.
 - **No photo** (status `none`): a 16:9 neutral box reading "No street photo within 40 m". When `nearest_m` exists,
-  add a small second line, "nearest is 112 m away". Then a Street View ↗ chip.
+  add a small second line, "nearest is 112 m away". Show the Street View action once if enabled (§5.3).
 - **Never** fall back to a farther or older photo without saying so.
 
 **360 viewer**
@@ -1576,7 +1587,7 @@ Network etiquette is as in v0, with the UA bumped to `instafy-map-pack/0.2 (+htt
 - `reference/recipes.md`: recipe 0 becomes the v0.2 taipei-stay. Add "Bind a button to an agent" and "Run the loop
   locally with uw host".
 - `reference/data-sources.md`: Panoramax (CC BY-SA, per-photo credit), data.gov.tw OGDL (credit is mandatory),
-  Google/Apple link-outs (links only, nothing embedded).
+  Google and Apple links and optional on-demand Street View panoramas.
 
 ---
 

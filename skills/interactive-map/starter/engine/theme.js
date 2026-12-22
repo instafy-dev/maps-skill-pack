@@ -18,7 +18,7 @@ const NAME = /^-{0,2}(uw-)?([a-z][a-z0-9-]{0,40})$/;
 const SAFE = /^[^;{}<>\\]*$/;
 // tokens the engine draws with (canvas pins, map layers): read once from <html> at load, so they belong at the top
 // level of "theme" (a light/dark-only value would be applied to whichever mode the page loaded in, and never updated)
-export const DRAWN = /^(letter-[a-e]|cat-[1-6]|palette|walk|walk-night|heat-pt|area-[a-z-]+|night-[a-z0-9-]+|dusk|dusk-water|day-sky)$/;
+export const DRAWN = /^(letter-[a-e]|cat-[1-6]|palette|route|route-night|trail-(selected|muted|preview)(-night)?|walk|walk-night|heat-pt|area-[a-z-]+|night-[a-z0-9-]+|dusk|dusk-water|day-sky)$/;
 const AREA_KEYS = { quiet: 'quiet', quiet_day: 'quiet-day', quiet_night: 'quiet-night', lively: 'lively', lively_day: 'lively-day',
   lively_night: 'lively-night', green: 'green', amenities: 'amenities' };
 const NIGHT_KEYS = { bg: 'bg', land: 'land', water: 'water', waterLine: 'water-line', green: 'green', building: 'building',
@@ -94,6 +94,13 @@ export function syncColors() {
   CAT_COLORS.forEach((c, i) => { const v = tok(`--uw-cat-${i + 1}`); if (v) CAT_COLORS[i] = v; });
   const pal = cs.getPropertyValue('--uw-palette').split(',').map((x) => x.trim()).filter((x) => x && parseColor(x));
   if (pal.length) PALETTE.splice(0, PALETTE.length, ...pal);
+  THEME_COLORS.route = tok('--uw-route') || THEME_COLORS.route;
+  THEME_COLORS.routeNight = tok('--uw-route-night') || THEME_COLORS.route;
+  for (const role of ['selected', 'muted', 'preview']) {
+    const key = 'trail' + role[0].toUpperCase() + role.slice(1);
+    THEME_COLORS[key] = tok('--uw-trail-' + role) || THEME_COLORS.route;
+    THEME_COLORS[key + 'Night'] = tok('--uw-trail-' + role + '-night') || THEME_COLORS[key];
+  }
   THEME_COLORS.walk = tok('--uw-walk') || THEME_COLORS.walk;
   THEME_COLORS.walkNight = tok('--uw-walk-night') || THEME_COLORS.walk;
   THEME_COLORS.heatPt = tok('--uw-heat-pt') || THEME_COLORS.heatPt;

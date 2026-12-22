@@ -11,16 +11,16 @@
 //
 // Nothing here trusts what comes in: messages are shape-checked, records are validated in records.js, and strings
 // are only ever rendered with textContent.
+import { coolKey } from './intent-key.mjs';
 import { postIntent, setPort, embedded } from './bridge.js';
 import { validate, applyDefaults, fmtErrors } from './schema.js';
 import { fmtClock } from './util.js';
 import { fromBindRecord } from './records.js';
+export { coolKey };
 
 const HOST_TYPES = ['hello', 'ack', 'progress', 'results', 'done', 'error', 'command'];
 // reload: the site changed (the reload Instafy sends a changed site, which `uw host` pushes over SSE, or the host's ↻):
 // soft reload in place.
-// "layout" (insets, title, caps) is not a bind message: host.js reads it straight from the parent frame; one that
-// arrives on the host's MessagePort is handed to host.js (E.hostLayout).
 const COMMANDS = ['select', 'flyTo', 'setLens', 'setTime', 'highlight', 'reload', 'navigate'];
 const UI_PLACES = /^(card|card-more|sheet-header|map-context|list-row|compare-cell:[a-z][a-z0-9_]*)$/;
 const NO_LISTENER_MS = 5000;
@@ -30,13 +30,10 @@ const NEEDS = { sign_in: 'Sign in needed in your browser', captcha: 'A check nee
   approve_origin: 'Approve the site in Instafy', confirm: 'Waiting for confirmation in chat' };
 const newId = () => 'int_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6).padEnd(4, '0');
 
-/** The cooldown key, identical on the page and in `uw host` (cmd-host.mjs coolKey): an item's ref, else the params
- *  with coordinates rounded to ~50 m, so a long-press on another street is a new request, not a repeat. */
-export function coolKey(name, ref, params) {
-  if (ref) return `${name}|${ref}`;
-  const norm = (v) => (Array.isArray(v) ? (v.length === 2 && v.every((x) => typeof x === 'number') ? v.map((x) => Math.round(x / 0.0005) * 0.0005).map((x) => +x.toFixed(4)) : v.map(norm))
-    : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter((k) => k !== 'refresh').map((k) => [k, norm(v[k])])) : v);
-  return `${name}|${JSON.stringify(norm(params || {}))}`;
+// A trip may have pins already but no days yet. A day trip can name sights without overnight stops.
+export function awaitsFirstPlan(config) {
+  return !config.plan?.days?.length && !config.question && !config.compare &&
+    [config.expect, config.asked].some((places) => Array.isArray(places) && places.length);
 }
 
 export class Bind {
@@ -84,6 +81,7 @@ export class Bind {
       .filter((p) => typeof p === 'string' && /^[\w./-]+\.json$/.test(p) && !p.includes('..'));
     this.pollS = Math.max(1, Number(res.poll_s) || 3);
     this.sseOn = res.sse !== false;
+    this.awaitPlan = awaitsFirstPlan(config);
     this.pollOn = res.poll !== false && (this.resultFiles.length > 0 || !!bound || !!config.bind);
     this.versionPath = typeof res.version === 'string' ? res.version : 'data/version.json';
     const po = Array.isArray(cfg.parentOrigins) ? cfg.parentOrigins : Array.isArray(bound?.parentOrigins) ? bound.parentOrigins : null;
@@ -131,7 +129,7 @@ export class Bind {
   openSSE() {
     if (this.es) return;
     try {
-      const es = this.es = new EventSource('__uw/events');
+      const es = this.es = new EventSource(this.awaitPlan ? '__uw/events?awaitPlan=1' : '__uw/events');
       for (const t of HOST_TYPES) es.addEventListener(t, (ev) => { let d; try { d = JSON.parse(ev.data); } catch { return; } this.handle({ ...d, source: d.source || 'instafy-host', type: d.type || t }, 'sse'); });
       es.onmessage = (ev) => { let d; try { d = JSON.parse(ev.data); } catch { return; } this.handle({ source: 'instafy-host', ...d }, 'sse'); };
       es.onerror = () => { /* the browser reconnects with Last-Event-ID */ };
@@ -172,7 +170,7 @@ export class Bind {
     const d = [...this.intents.values()].find((x) => (x.ui.includes('compare-cell:' + attr) || (Array.isArray(x.produces) && x.produces.includes(attr))) && this.allowed(x.name) && this.layerOk(x, item));
     return d ? { def: d, params: null } : null;
   }
-  cooling(name, ref, params) { const t = this.cool.get(coolKey(name, ref, params)); return !!(t && t > Date.now()); }
+  cooling(name, ref, params) { return !!this.coolUntil(name, ref, params); }
   /** when (ms) the cooldown for this request ends, or 0 */
   coolUntil(name, ref, params) { const t = this.cool.get(coolKey(name, ref, params)); return t && t > Date.now() ? t : 0; }
 
@@ -386,13 +384,10 @@ export class Bind {
     if (d.source === 'instafy-bind') { d = this.adaptBind(d); if (!d) return; d.source = 'instafy-host'; }
     if (d.source && d.source !== 'instafy-host') return;
     const type = d.type;
-    // a layout handed over the host's MessagePort (or uw.ingest): the same as host.js's parent-frame path
-    if (type === 'layout' && (via === 'port' || via === 'api')) { this.E.hostLayout?.(d); return; }
-    // so are the host's answers to "Show my location" (locate.js); from the parent frame host.js checks and routes them
-    if ((type === 'location' || type === 'location-error' || type === 'location-stop') && (via === 'port' || via === 'api')) { this.E.hostLocation?.(d); return; }
-    // and follow mode's present / apply-view / apply-tap (follow.js)
-    if ((type === 'present' || type === 'apply-view' || type === 'apply-tap') && (via === 'port' || via === 'api')) { this.E.hostFollow?.(d); return; }
-    if (!HOST_TYPES.includes(type)) return;
+    if (!HOST_TYPES.includes(type)) {
+      if (via === 'port' || via === 'api') this.E.hostMessage?.(d);
+      return;
+    }
     const id = typeof d.id === 'string' ? d.id : null;
     switch (type) {
       case 'hello': {

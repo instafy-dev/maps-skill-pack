@@ -48,7 +48,7 @@ const first = async (capability, req, opts) => {
 };
 
 /** A route through `coords` ([lng,lat]…) for mode foot | bike | car: the server's answer ({ code, routes, … }). */
-export async function routeLookup(coords, { mode = 'foot', query = 'overview=full&geometries=geojson&steps=false' } = {}) {
+export async function routeLookup(coords, { mode = 'foot', query = 'overview=full&geometries=geojson&steps=' + (mode !== 'car') } = {}) {
   return first('route', { service: 'route', mode, coords, query });
 }
 /** Walking (or riding) times from `from` to each of `to`: the server's table answer ({ code, durations, distances }). */

@@ -37,6 +37,10 @@
           "some": "read sources"
         }
       },
+      "gallery": {
+        "live": "Looking for place photos",
+        "done": "looked for place photos"
+      },
       "places": {
         "live": "Finding places nearby",
         "done": "found places nearby"
@@ -76,6 +80,18 @@
       "handoff": {
         "live": "Reading the research notes",
         "done": "read the research notes"
+      },
+      "outdoor": {
+        "live": "Checking outdoor routes",
+        "done": "checked outdoor routes"
+      },
+      "hikes": {
+        "live": "Comparing hikes",
+        "done": "checked hiking options"
+      },
+      "itinerary": {
+        "live": "Planning the visits",
+        "done": "planned the visits"
       },
       "plan": {
         "live": "Planning the days",
@@ -181,7 +197,7 @@
       }
     }
   },
-  "files": 119,
-  "bytes": 3587980,
-  "tree_sha256": "021314be105abf5622297e1582c137ea0d08c9fa456b267520e8bd111a9289fb"
+  "files": 162,
+  "bytes": 4065351,
+  "tree_sha256": "93c4a4c879c4f09eb544b1a0f3ebb01d86953362e4b9380d9e6ea8f80316aa86"
 }

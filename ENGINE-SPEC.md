@@ -143,7 +143,9 @@ is applied after custom.js has run.
   badges place their emoji the same way.
 - Lines: width/colour/dash; `{prop}` colour with fallback. Casing for legibility.
 - Areas: fill + outline. Grid: the feel layer (see 2.6). Heat: MapLibre heatmap, fades out at high zoom into points.
-- Route: line + direction arrows; "Walk it ▶" animates a dot along the line (~6 s, camera follows); tap anywhere stops.
+- Routes have direction arrows. **Preview walk** follows a walker for about six seconds. **Preview ride** and **Preview run**
+  follow a cyclist or runner with pause, seeking and stop jumps. Preview uses the saved line without requesting GPS. Live guidance and
+  playback share [turn instructions and the ride camera](skills/interactive-map/reference/config.md#ride-preview-and-guidance).
 - Legs: ordered stops become gently curved arcs with an emoji mode badge at the midpoint (`mode`: train/hsr/bus/car/flight/ferry/walk)
   and `duration` label if present.
 - Notes: small speech-bubble markers (DOM; a 0×0 marker element with the bubble hanging off it, 44 px hit area, 2 lines);
@@ -215,7 +217,7 @@ Commands:
 | `set <dir> <layer>:<id> [--note] [--name] [--props JSON] [--unset k] [--remove]` | Edit one feature's properties (or remove it) without any network call |
 | `places <dir> --layer <id> --kinds cafe,gym,… \| --tag k=v [--near lng,lat --radius m \| --bbox w,s,e,n] [--name-match re] [--limit N]` | Overpass → points with normalised props (id, name, name_en, kind, emoji, opening_hours, website, cuisine, brand) |
 | `lines <dir> --layer <id> --kinds subway,rail,hsr,tram,light_rail,ferry,cycleway [--bbox] [--simplify m]` | Overpass → lines with name, ref, `colour` (from OSM `colour` tag, route relations preferred for transit) |
-| `route <dir> --layer <id> --from <pt> --to <pt> [--via <pt>…] [--mode foot\|bike\|car] [--name]` | FOSSGIS OSRM (`routing.openstreetmap.de/routed-{foot,bike,car}`) → line with `duration_min`, `distance_km`. `<pt>` = `lng,lat` or `layer:id` |
+| `route <dir> --layer <id> --from <pt> --to <pt> [--via <pt>…] [--mode foot\|run\|bike\|car] [--pace 5:30] [--name]` | FOSSGIS OSRM (`routing.openstreetmap.de/routed-{foot,bike,car}`) → line with `duration_min`, `distance_km`. Runs use foot routing and `pace_min_km` (default 6). `<pt>` = `lng,lat` or `layer:id` |
 | `isochrone <dir> --layer <id> (--from layer:<layerId> \| --from lng,lat) [--minutes 10] [--mode foot\|bike]` | Valhalla FOSSGIS (`valhalla1.openstreetmap.de/isochrone`) → polygons with `for` = source feature id, `minutes` |
 | `legs <dir> --layer <id> --stops "layer:id,layer:id,…" [--modes train,hsr,…] [--durations "1h45,…"]` | Ordered stop-to-stop features (LineString of 2 points + props) for the `legs` layer type |
 | `air <dir> (--at lng,lat \| --from layer:<layerId>)` | Open-Meteo air quality (pm2_5, pm10, nitrogen_dioxide, european_aqi, us_aqi; past 7 + forecast 3 days) → `data/air.json` incl. hour-of-day averages per location |
@@ -238,4 +240,5 @@ needed → validate until exit 0 → snapshot and look at both PNGs → serve/pr
 hard rules (never type coordinates or invent places — every point comes from a script; label estimates; keep sources/attribution;
 edit `map.config.json`/`style.json`/`custom.js`, never `engine/`); pointers into `reference/`. A `## Getting started`
 section for `/skills import … --start` (check Node, run `doctor`, offer to build a demo map of the user's city).
-In Instafy, preview via `uw.mjs serve` + `instafy preview open` (Instafy `docs/Previews.md`).
+In Instafy, use `instafy preview open --shared-location --start` with the site's serve command
+as shown in [SKILL.md step 3](skills/interactive-map/SKILL.md). Omit `--shared-location` only if unsupported.

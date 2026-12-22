@@ -107,8 +107,9 @@ test('title: hidden only when the host bar shows it; "Show my location" hidden o
   const css = fs.readFileSync(path.join(ENGINE, 'engine.css'), 'utf8');
   assert.match(css, /html\[data-uw-host-title="shown"\][^{]*\.uw-title:not\(\.is-ask\) \{ display: none/);
   assert.match(css, /html\[data-uw-geo="off"\][^{]*\[data-id="uw-locate"\] \{ display: none/);
-  // nothing else hides the locate button (hosted alone keeps it: the frame allows geolocation)
-  assert.equal((css.match(/uw-locate/g) || []).length, 1);
+  // The compact compass layout also checks for the button with :has(). Only count rules targeting it.
+  const direct = css.replaceAll(':has([data-id="uw-locate"]:not([hidden]))', '');
+  assert.equal((direct.match(/uw-locate/g) || []).length, 1);
   const { root } = fakeWin();
   let d = H.applyLayout(H.parseLayout({ ...LAYOUT, title: 'shown', caps: { geolocation: true } }), root);
   assert.equal(root.dataset.uwHostTitle, 'shown'); assert.equal(root.dataset.uwGeo, undefined);
@@ -117,6 +118,22 @@ test('title: hidden only when the host bar shows it; "Show my location" hidden o
   assert.equal(root.dataset.uwHostTitle, undefined); assert.equal(root.dataset.uwGeo, undefined); assert.equal(d.locate, 'shown');
   d = H.applyLayout(H.parseLayout({ ...LAYOUT, caps: { geolocation: false } }), root);
   assert.equal(root.dataset.uwGeo, 'off'); assert.equal(d.locate, 'hidden');
+});
+
+test('draft handoff needs an explicit capability and checks the host frame for replies', () => {
+  const { win } = fakeWin(), seen = [];
+  const host = new H.HostLink({ win, onDraft: (d) => seen.push(d) }).start();
+  const reply = { source: 'instafy-host', type: 'draft-status', v: 1, payload: { id: 'place_3', state: 'added' } };
+  win.post(reply);
+  win.post({ ...LAYOUT, caps: { draft: 'true' } });
+  assert.equal(host.layout.caps.draft, false);
+  win.post({ ...LAYOUT, caps: { draft: true } });
+  assert.equal(host.layout.caps.draft, true);
+  win.post(reply, { source: {} });
+  win.post(reply, { origin: 'https://other.example' });
+  assert.deepEqual(seen, []);
+  win.post(reply);
+  assert.deepEqual(seen, [reply.payload]);
 });
 
 test('HostLink: only the parent frame, one origin, an allowlist when the site has one; every layout is acked', () => {
@@ -134,7 +151,7 @@ test('HostLink: only the parent frame, one origin, an allowlist when the site ha
   assert.equal(ack.v, 1);
   assert.equal('drawn' in ack, false);
   assert.deepEqual(ack.insets, LAYOUT.insets);
-  for (const s of ['insets', 'title', 'caps.geolocation', 'reload', 'hotkey', 'select', 'lens', 'ask', 'done', 'ready']) assert.ok(ack.supports.includes(s), s);
+  for (const s of ['insets', 'title', 'caps.geolocation', 'reload', 'hotkey', 'select', 'lens', 'draft', 'done', 'ready']) assert.ok(ack.supports.includes(s), s);
   assert.equal(seen.length, 1); assert.deepEqual(link.insets, LAYOUT.insets);
   win.post({ ...LAYOUT, insets: { bottom: 300 } }, { origin: 'https://evil.example' });
   assert.equal(sent.length, 1, 'the first host to speak keeps the frame');
@@ -413,15 +430,42 @@ test('HostLink.accept: a layout on the host\'s MessagePort (bind.js hands it ove
   assert.equal(props.get('--uw-host-b'), '50px');
   assert.equal(link.accept({ source: 'instafy-host', type: 'progress' }), false);
   assert.deepEqual(sent, ['layout-ack']);
-  // bind.js: "layout" on the port or uw.ingest → E.hostLayout; from the parent frame it is host.js's job alone
   const { Bind } = await mod('bind.js');
-  const got = [];
-  const bind = new Bind({ hostLayout: (d) => got.push(d), command: () => {} });
+  const bind = new Bind({ hostMessage: d => link.accept(d) });
   bind.handle({ source: 'instafy-host', ...LAYOUT }, 'port');
   bind.handle({ source: 'instafy-host', ...LAYOUT }, 'api');
   bind.handle({ source: 'instafy-host', ...LAYOUT }, 'parent');
   bind.handle({ source: 'instafy-host', ...LAYOUT }, 'sse');
-  assert.equal(got.length, 2);
+  assert.deepEqual(sent, ['layout-ack', 'layout-ack', 'layout-ack']);
+});
+
+test('the site and host share one cooldown key for references and rounded locations', async () => {
+  const { coolKey, Bind } = await mod('bind.js');
+  const host = await import('../skills/interactive-map/scripts/lib/cmd-host.mjs');
+  assert.equal(host.coolKey, coolKey);
+  const a = { at: [11.391, 47.266], radius_m: 70 };
+  const b = { radius_m: 70, refresh: true, at: [11.3911, 47.2661] };
+  const c = { ...a, at: [11.394, 47.267] };
+  const binder = new Bind({});
+  binder.cool.set(host.coolKey('cafes', null, a), Date.now() + 5000);
+  assert.equal(binder.cooling('cafes', null, b), true);
+  assert.equal(binder.cooling('cafes', null, c), false);
+  assert.equal(host.coolKey('cafes', 'cafes:1', c), coolKey('cafes', 'cafes:1', a));
+});
+
+test('only personal GPS and follow messages use the binding channel', async () => {
+  const { Bind } = await mod('bind.js');
+  const routed = [];
+  const receive = ({ type }) => routed.push(type);
+  const link = new H.HostLink({ onFollow: receive, onLocation: receive, onResume: receive, onSharedLocation: receive, onDraft: receive });
+  const bind = new Bind({ hostMessage: d => link.accept(d), command: receive });
+  const allowed = ['location', 'location-error', 'location-stop', 'present', 'apply-view', 'apply-tap'];
+  for (const via of ['port', 'api', 'parent', 'sse']) {
+    routed.length = 0;
+    for (const type of [...allowed, 'shared-location', 'map-resume', 'draft-status'])
+      bind.handle({ source: 'instafy-host', type, v: 1 }, via);
+    assert.deepEqual(routed, ['port', 'api'].includes(via) ? allowed : []);
+  }
 });
 
 test('hotkeys: ⌘\\ / Ctrl+\\ and F6 are forwarded; plain keys, Alt combos and auto-repeat are not', () => {
@@ -445,18 +489,18 @@ test('bridge: v1 events reach the parent frame as {source:"instafy-map", v:1}, p
   try {
     const B = await mod('bridge.js');
     for (const [t, p] of [['hotkey', { key: 'Mod+\\', shift: false }], ['select', { layer: 'hotels', id: 'via', ref: 'hotels:via', name: 'Via Loft' }],
-      ['lens', { id: 'sleep' }], ['ask', { layer: 'hotels', id: 'via', ref: 'hotels:via', name: 'Via Loft' }],
+      ['lens', { id: 'sleep' }], ['clear', {}],
       ['done', { id: 'int_1', name: 'check_registry', ref: 'hotels:via', summary: '1 found', count: 1 }], ['layout-ack', { v: 1, insets: { top: 0, bottom: 68, left: 0, right: 0 } }]]) {
       B.emit(t, { ...p, fn: undefined });
     }
     assert.equal(posted.length, 6);
     for (const [m, o] of posted) { assert.equal(m.source, 'instafy-map'); assert.equal(m.v, 1); assert.equal(o, '*'); assert.equal(m.title, 'Taipei stay'); }
-    assert.deepEqual(posted.map(([m]) => m.type), ['hotkey', 'select', 'lens', 'ask', 'done', 'layout-ack']);
+    assert.deepEqual(posted.map(([m]) => m.type), ['hotkey', 'select', 'lens', 'clear', 'done', 'layout-ack']);
     assert.equal(events.length, 6);
   } finally { delete globalThis.window; delete globalThis.document; }
-  // the engine emits them: select / lens / ask (card action, hosted only) / done (bind.js) / clear
+  // the engine emits them: select / lens / done (bind.js) / clear
   const src = fs.readFileSync(path.join(ENGINE, 'engine.js'), 'utf8') + fs.readFileSync(path.join(ENGINE, 'bind.js'), 'utf8');
-  for (const re of [/E\.emit\('select', selectPayload\(L, f, /, /E\.emit\('lens', \{ id/, /E\.emit\('ask', \{ layer/, /this\.E\.emit\('done', \{ id, name: job\.name, ref/, /E\.emit\('clear'/]) assert.match(src, re);
+  for (const re of [/E\.emit\('select', selectPayload\(L, f, /, /E\.emit\('lens', \{ id/, /this\.E\.emit\('done', \{ id, name: job\.name, ref/, /E\.emit\('clear'/]) assert.match(src, re);
 });
 
 test('"Show my location": the browser\'s own prompt; a refusal or an unusable frame becomes a friendly toast', () => {
@@ -477,7 +521,7 @@ test('"Show my location": the browser\'s own prompt; a refusal or an unusable fr
   const src = fs.readFileSync(path.join(ENGINE, 'locate.js'), 'utf8');
   assert.match(src, /const can = geoAvailability\(this\.win\);\s*if \(can !== 'ok'\) \{ this\.fail\(null, can, cb\); return null; \}/);
   assert.match(src, /else geo\.getCurrentPosition\(ok, bad, opts\);/);
-  assert.match(fs.readFileSync(path.join(ENGINE, 'engine.js'), 'utf8'), /onError: \(kind\) => E\.ui\?\.toast\(locateMessage\(kind\), 5000\)/);
+  assert.match(fs.readFileSync(path.join(ENGINE, 'engine.js'), 'utf8'), /E\.ui\?\.toast\(locateMessage\(kind\), 5000\)/);
 });
 
 test('"reload" is a bind command: a soft reload that keeps the hash, sheet and tab, with a short note', async () => {
@@ -514,6 +558,38 @@ test('"reload" is a bind command: a soft reload that keeps the hash, sheet and t
   assert.match(src, /restoreAfterReload\(reopened\);/);
 });
 
+test('only a hosted trip opened before the days were written asks for the first plan, even if pins are already in', async (t) => {
+  const { Bind } = await mod('bind.js');
+  const urls = [];
+  const original = globalThis.EventSource;
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ ok: true }) }));
+  globalThis.EventSource = class { constructor(url) { urls.push(url); } addEventListener() {} };
+  globalThis.window = { addEventListener() {} };
+  globalThis.document = { addEventListener() {} };
+  globalThis.location = { pathname: '/trip/', hash: '' };
+  try {
+    const trip = { expect: [{ name: 'Vienna', nights: 2 }] };
+    const pins = { layers: [{ id: 'sights', type: 'points' }] };
+    const open = async (config, hostHint = true) => new Bind({}).init({ config, hostHint });
+    await open(trip, false);
+    assert.deepEqual(urls, []);
+    await open(trip);
+    await open({ ...trip, ...pins, plan: { days: [] } });
+    await open({ ...trip, ...pins, plan: { days: [{ items: [] }] } });
+    await open(pins);
+    const visits = { asked: [{ name: 'Naschmarkt' }] };
+    await open(visits);
+    await open({ ...visits, question: {} });
+    await open({ ...visits, compare: {} });
+    await open({ expect: [] });
+    assert.deepEqual(urls, ['__uw/events?awaitPlan=1', '__uw/events?awaitPlan=1', '__uw/events', '__uw/events',
+      '__uw/events?awaitPlan=1', '__uw/events', '__uw/events', '__uw/events']);
+  } finally {
+    delete globalThis.window; delete globalThis.document; delete globalThis.location;
+    if (original === undefined) delete globalThis.EventSource; else globalThis.EventSource = original;
+  }
+});
+
 // ---- the reload Instafy sends a saved or undone site, against a running `uw host` (offline) ----
 // A note added to a trip's day reached neither open map, and neither did its Undo: the turn changed map.config.json by
 // hand and ran no `uw reload`, and `uw host` reloaded its viewers only when that command's stamp in data/version.json
@@ -538,18 +614,22 @@ const post = (port, p, body, headers = {}) => new Promise((resolve) => {
   r.on('error', () => resolve({ status: 0, json: null })); r.end(typeof body === 'string' ? body : JSON.stringify(body));
 });
 /** An open viewer: the engine's SSE on <prefix>__uw/events, every event it gets */
-function viewer(port, prefix = '/') {
+function viewer(port, prefix = '/', query = '') {
   const got = [];
-  const req = http.get(`http://127.0.0.1:${port}${prefix}__uw/events`, (res) => {
+  const req = http.get(`http://127.0.0.1:${port}${prefix}__uw/events${query}`, (res) => {
     let buf = '';
     res.on('data', (d) => {
       buf += d;
-      let i; while ((i = buf.indexOf('\n\n')) >= 0) { const block = buf.slice(0, i); buf = buf.slice(i + 2); const ev = /^event: (.*)$/m.exec(block)?.[1]; const data = /^data: (.*)$/m.exec(block)?.[1]; if (ev && data) got.push({ ev, data: JSON.parse(data) }); }
+      let i; while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        const ev = /^event: (.*)$/m.exec(block)?.[1]; const data = /^data: (.*)$/m.exec(block)?.[1];
+        if (ev && data) got.push({ ev, id: /^id: (.*)$/m.exec(block)?.[1], data: JSON.parse(data) });
+      }
     });
   });
   req.on('error', () => {});
   after(() => req.destroy());
-  return { got, commands: () => got.filter((g) => g.ev === 'command').map((g) => g.data.command) };
+  return { got, close: () => req.destroy(), commands: () => got.filter((g) => g.ev === 'command').map((g) => g.data.command) };
 }
 const viewersAt = async (port, prefix = '/') => JSON.parse((await get(port, `${prefix}__uw/health`)).body || '{}').viewers;
 function startHost(dir, port, cwd = tmp) {
@@ -558,6 +638,46 @@ function startHost(dir, port, cwd = tmp) {
   let log = ''; host.stdout.on('data', (d) => { log += d; }); host.stderr.on('data', (d) => { log += d; });
   return { host, log: () => log, exited: new Promise((r) => host.once('exit', r)) };
 }
+
+test('first plan reload is scoped to waiting viewers, catches a plan made while disconnected, and leaves save and replay alone', async () => {
+  const site = path.join(tmp, 'planning');
+  fs.mkdirSync(site);
+  const focus = { layer: 'city', id: 'vienna' }, visit = { ref: { layer: 'sights', id: 'museum' } };
+  const day = { focus, items: [{ text: 'Free time' }, { ref: focus }, { ref: { layer: 'stays', id: 'hotel' } },
+    { ref: { layer: 'legs', id: 'train' } }, { ref: { layer: 'sights', id: '' } }] };
+  const cfg = { expect: [{ name: 'Vienna', nights: 2 }], layers: ['city', 'stays', 'sights'].map((id) => ({ id, type: 'points' })),
+    plan: { draft: {}, days: [day, { items: [visit] }] } };
+  cfg.layers.push({ id: 'legs', type: 'route' });
+  const write = () => fs.writeFileSync(path.join(site, 'map.config.json'), JSON.stringify(cfg));
+  write();
+  const port = await freePort(), h = startHost('planning', port);
+  assert.ok(await waitFor(async () => (await get(port, '/__uw/health')).status === 200), h.log());
+  const waiting = () => viewer(port, '/', '?awaitPlan=1');
+  const a = waiting(), b = waiting(), left = waiting(), ordinary = viewer(port);
+  assert.ok(await waitFor(async () => (await viewersAt(port)) === 4));
+  left.close();
+  assert.ok(await waitFor(async () => (await viewersAt(port)) === 3));
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  assert.deepEqual(a.commands(), [], 'a base, notes, a leg and day two are not a day-one visit');
+  day.items.push(visit);
+  write();
+  const first = { name: 'reload', args: { firstPlan: true } };
+  assert.ok(await waitFor(() => a.got.length && b.got.length), h.log());
+  assert.deepEqual(a.commands(), [first]);
+  assert.equal(a.got[0].id, undefined);
+  const calls = [], { Bind } = await mod('bind.js');
+  new Bind({ command: (name, args) => calls.push({ name, args }) }).handle(a.got[0].data, 'sse');
+  assert.deepEqual(calls, [first]);
+  // A stale viewer reconnecting after the write sees the change even with no further writes.
+  const back = viewer(port, '/', '?awaitPlan=1&last=0'), replay = viewer(port, '/', '?last=0');
+  assert.ok(await waitFor(() => back.got.length), h.log());
+  assert.deepEqual(replay.commands(), [], 'the early reload is not in the shared history');
+  const final = { name: 'reload', args: {} };
+  assert.equal((await bindCommand(site, 'reload')).status, 202);
+  assert.ok(await waitFor(() => [a, b, ordinary, back, replay].every((v) => v.got.some((e) => e.id === '1'))));
+  for (const v of [a, b, back]) assert.deepEqual(v.commands(), [first, final]);
+  for (const v of [ordinary, replay]) assert.deepEqual(v.commands(), [final]);
+});
 
 test('the reload Instafy sends a saved or undone site reaches every open viewer of a `uw host` map, found and checked as instafy bind serve is', async () => {
   let r = await run(['new', 'trip', '--asked', '', '--title', 'Trip', '--center', '121.52,25.05', '--zoom', '13', '--json']);

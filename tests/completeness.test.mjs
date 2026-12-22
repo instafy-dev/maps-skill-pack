@@ -210,7 +210,7 @@ test('validate fails while a stop asked for is not on the map, from the config o
   assert.equal(text.code, 2, text.out + text.err);
   assert.match(text.err, /--expect: "Gamma" is not a stop with nights\. Name only the trip's stops with their nights \("Lisbon:3"\)\. Days and stays come from uw plan and uw stay\./);
   // the engine knows the key: no console warning on the page
-  assert.match(fs.readFileSync(path.join(SKILL, 'starter', 'engine', 'engine.js'), 'utf8'), /'missing', 'expect'\]/);
+  assert.match(fs.readFileSync(path.join(SKILL, 'starter', 'engine', 'engine.js'), 'utf8'), /'missing', 'expect'(?:,|\])/);
 });
 
 test('validate counts the stops on the map, also when one of them is in no day of the plan', async () => {

@@ -159,8 +159,8 @@ Each day gets its own route layer (`"type": "route"`), or one layer with one rou
     "items": [ { "text": "Coffee", "ref": { "layer": "cafes", "id": "osm-n10161164616" } } ] },
   { "title": "Day 2", "time": 9, "route": "day2" } ] }
 ```
-Route layers named in the plan show only on their day; "Walk it ▶" animates them ("Ride it" for `--mode bike`).
-Opening the plan tab shows day 1 on the map; "Show on map" re-applies a day.
+Route layers named in the plan show only on their day. **Preview walk** animates a walker. **Preview ride** opens the [ride player](config.md#ride-preview-and-guidance) for `--mode bike`.
+Select a day to frame it. On one-day trips "Show on map" frames the day again.
 
 ## 10. Trip legs + 3D terrain
 ```sh
@@ -219,6 +219,9 @@ Buttons join the right-edge column; keep labels to 2-4 letters (no emoji). With 
 puts the button in Adjust instead, so the map keeps only what people need at once.
 
 ## 14. React to 👍 Pick / 👎 Nope
+For a trip, use a comparison layer to limit voting to its candidates, or add `"votes": {}` for the whole trip.
+Hiking plans omit voting.
+
 ```js
 export default function setup(uw) {
   uw.on('pick', ({ layer, id, name, on }) => { if (on) uw.ui.toast(`Added ${name} to the shortlist`); });

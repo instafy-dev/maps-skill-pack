@@ -4,7 +4,7 @@
 //         the older `?uw_host=<name>` is still read).
 //      2. the authoritative message from the parent frame, on load and whenever the host's chrome over the frame changes:
 //         { source: "instafy-host", v: 1, type: "layout", insets: { top, bottom, left, right }, chrome: "host",
-//           title: "shown" | "hidden", caps: { geolocation: true | false, location?: "host" }, theme: "light" | "dark" }
+//           title: "shown" | "hidden", caps: { geolocation: true | false, location?: "host", draft?: true }, theme: "light" | "dark" }
 //         caps.location "host" = "ask me for the position" (locate.js): the frame itself may not use geolocation.
 //         insets = px of the frame covered by host chrome (bars, composer, peek), measured from the frame's edges.
 // OUT  { source: "instafy-map", v: 1, type: "layout-ack", payload: {...} } through bridge.emit after each layout, so the
@@ -23,11 +23,14 @@
 // Follow mode (follow.js): "present", "apply-view" and "apply-tap" from the host get the same frame / origin checks and go
 // to onFollow(message, origin); the ack's supports lists "view" and "tap".
 
+import { ACTIVITIES, isActivity } from './activities.mjs';
+export { ACTIVITIES, isActivity };
+
 export const MAX_INSET = 480;
 // the host's answers to a location request (locate.js reads them; here they get the same frame / origin checks)
-const LOCATION_TYPES = ['location', 'location-error', 'location-stop'];
+export const HOST_LOCATION_TYPES = Object.freeze(['location', 'location-error', 'location-stop']);
 // follow mode (follow.js): start / stop presenting, a presenter's view or tap to show
-const FOLLOW_TYPES = ['present', 'apply-view', 'apply-tap'];
+export const FOLLOW_TYPES = Object.freeze(['present', 'apply-view', 'apply-tap']);
 // the last layout per path, for a soft reload; engine/host-theme.js reads its theme before the first frame (same key)
 const STASH = 'uw:host-layout:';
 // a provisional title guess before the first message: Studio shows its bar (and the title) where the frame gets the
@@ -53,7 +56,7 @@ export function parseLayout(d) {
     insets: { top: n(i.top), bottom: n(i.bottom), left: n(i.left), right: n(i.right) },
     chrome: d.chrome === 'host' ? 'host' : null,
     title: d.title === 'shown' || d.title === 'hidden' ? d.title : null,
-    caps: { geolocation: typeof caps.geolocation === 'boolean' ? caps.geolocation : null, location: caps.location === 'host' ? 'host' : null },
+    caps: { draft: caps.draft === true, geolocation: typeof caps.geolocation === 'boolean' ? caps.geolocation : null, location: caps.location === 'host' ? 'host' : null },
     theme: d.theme === 'light' || d.theme === 'dark' ? d.theme : null,
   };
 }
@@ -75,11 +78,13 @@ export function applyLayout(L, root, name = 'host') {
 }
 
 export class HostLink {
-  /** @param {object} o { win, emit(type, payload), onLayout(layout), onLocation(message), onFollow(message, origin), onResume(message, origin) } */
-  constructor({ win = globalThis.window, emit = () => {}, onLayout = () => {}, onLocation = () => {}, onFollow = () => {}, onResume = () => false } = {}) {
-    this.win = win; this.emit = emit; this.onLayout = onLayout; this.onLocation = onLocation; this.onFollow = onFollow;
+  /** @param {object} o { win, emit(type, payload), onLayout(layout), onLocation(message), onFollow(message, origin), onResume(message, origin), onSharedLocation(payload), onDraft(payload) } */
+  constructor({ win = globalThis.window, emit = () => {}, onLayout = () => {}, onLocation = () => {}, onDraft = () => {}, onFollow = () => {}, onSharedLocation, onResume = () => false } = {}) {
+    this.win = win; this.emit = emit; this.onLayout = onLayout; this.onLocation = onLocation; this.onDraft = onDraft; this.onFollow = onFollow;
     this.onResume = onResume;
     this.name = null; this.layout = null; this.origin = null; this.origins = null;
+    this.onSharedLocation = onSharedLocation;
+    this.activity = 'walk';
     this.insets = { top: 0, bottom: 0, left: 0, right: 0 };
   }
   get root() { return this.win.document.documentElement; }
@@ -100,40 +105,69 @@ export class HostLink {
     return this;
   }
   /** only the parent frame, and only an allowed origin when the site lists some (bind.parentOrigins) */
-  setOrigins(list) { this.origins = Array.isArray(list) && list.length ? list.filter((x) => typeof x === 'string') : null; }
+  setOrigins(list) {
+    this.origins = Array.isArray(list) && list.length ? list.filter((x) => typeof x === 'string') : null;
+    // A snapshot can arrive before the site config containing this allowlist.
+    if (this.origin && this.origins && !this.origins.includes(this.origin)) this.onSharedLocation?.(null);
+  }
   onMessage(e) {
     const d = e?.data;
-    const L = parseLayout(d);
-    const loc = !L && d && typeof d === 'object' && d.source === 'instafy-host' && LOCATION_TYPES.includes(d.type);
-    const fol = !L && !loc && d && typeof d === 'object' && d.source === 'instafy-host' && FOLLOW_TYPES.includes(d.type);
-    const resume = d?.source === 'instafy-host' && d.v === 1 && d.type === 'map-resume';
-    if (!L && !loc && !fol && !resume) return false;
-    if (!this.embedded || e.source !== this.win.parent) return false;
+    if (!this.embedded || e?.source !== this.win.parent || d?.source !== 'instafy-host') return false;
     if (this.origins && !this.origins.includes(e.origin)) return false;
     if (this.origin && e.origin !== this.origin) return false; // the first host to speak keeps the frame
     // Only the parent that sent a layout can opt in. Never a port, a stashed layout or an opaque origin.
-    if (resume) return !!this.origin && this.onResume(d, this.origin);
-    // a position answers a request, so only the host that sent the layout (or one the site allows) may give one
-    if (loc) { try { return this.onLocation(d) !== false; } catch (err) { console.warn('[map] host location:', err?.message); return false; } }
-    // views go back only to the origin that asked for them
-    if (fol) { try { return this.onFollow(d, e.origin) !== false; } catch (err) { console.warn('[map] host follow:', err?.message); return false; } }
-    if (!this.origin && e.origin && e.origin !== 'null') this.origin = e.origin;
-    this.apply(L);
+    if (d.v === 1 && d.type === 'map-resume') return !!this.origin && this.onResume(d, this.origin);
+    // Positions arrive only as browser-delivered messages after a real layout.
+    // Never put them into the layout cache, generic bind channel or event bus.
+    if (d.v === 1 && d.type === 'shared-location') {
+      if (!this.trustedLayout || !this.origin || !e.isTrusted || !this.onSharedLocation) return false;
+      this.onSharedLocation(d.payload);
+      return true;
+    }
+    if (d.v === 1 && d.type === 'draft-status') return !!this.origin && this.onDraft(d.payload);
+    return this.accept(d, e);
+  }
+  // The host's port and uw.ingest may also deliver these three kinds of messages.
+  // Only a parent layout received above can establish the origin or unlock group positions.
+  accept(d, event) {
+    if (d?.source !== 'instafy-host') return false;
+    try {
+      if (HOST_LOCATION_TYPES.includes(d.type)) return this.onLocation(d) !== false;
+      if (FOLLOW_TYPES.includes(d.type)) return this.onFollow(d, event?.origin ?? null) !== false;
+    } catch (err) { console.warn('[map] host message:', err?.message); return false; }
+    const layout = parseLayout(d);
+    if (!layout) return false;
+    if (!this.origin && event?.origin && event.origin !== 'null') this.origin = event.origin;
+    if (event?.isTrusted && this.origin) this.trustedLayout = true;
+    this.apply(layout);
     return true;
   }
-  /** a layout from a channel the host itself handed over (its MessagePort, uw.ingest): no frame/origin check */
-  accept(d) { const L = parseLayout(d); if (L) this.apply(L); return !!L; }
   apply(L, o = {}) {
     this.layout = L;
     this.insets = { ...L.insets };
-    const done = applyLayout(L, this.root, this.name || 'host');
+    const done = this.applied = applyLayout(L, this.root, this.name || 'host');
     if (o.stash !== false) this.stash(L);
     try { this.onLayout(L); } catch (err) { console.warn('[map] host layout:', err?.message); }
-    if (o.ack !== false) this.emit('layout-ack', { v: 1, noun: 'map', ...done,
-      // On an in-place reload the parent can see ready before the frame's load event.
-      ...(this.win.__uwReady === true ? { drawn: true } : {}),
-      supports: ['insets', 'title', 'caps.geolocation', 'caps.location', 'reload', 'hotkey', 'select', 'lens', 'ask', 'done', 'page', 'navigate', 'view', 'tap', 'ready', 'map-resume', 'map-selection', 'map-selection-confirm'] });
+    if (o.ack !== false) this.ack(done);
     return done;
+  }
+  preferActivity(id) {
+    if (this.activity === id || !isActivity(id)) return;
+    this.activity = id;
+    if (this.origin && this.applied && this.onSharedLocation) this.ack(this.applied);
+  }
+  ack(done) {
+    // Older Studio readers keep only 16 names after filtering out dotted capabilities.
+    const supports = ['insets', 'title', 'caps.geolocation', 'caps.location', 'reload', 'hotkey', 'select', 'lens',
+      'draft', 'page', 'navigate', 'view', 'tap', 'ready', 'map-resume', 'map-selection', 'map-selection-confirm', 'done'];
+    const payload = { v: 1, noun: 'map', ...done, supports };
+    if (this.win?.__uwReady === true) payload.drawn = true;
+    if (this.onSharedLocation) {
+      supports.unshift('shared-location');
+      payload.activities = [this.activity, ...Object.keys(ACTIVITIES).filter(id => id !== this.activity)]
+        .map(id => ({ id, label: ACTIVITIES[id] }));
+    }
+    this.emit('layout-ack', payload);
   }
   key() { return STASH + (this.win.location?.pathname || '/'); }
   stash(L) { try { this.win.sessionStorage.setItem(this.key(), JSON.stringify(L)); } catch { /* storage off */ } }

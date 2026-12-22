@@ -1,7 +1,7 @@
 // The map's own history for a host's address bar and ‹ › (PAGE/NAV contract): the map emits
 // {source:"instafy-map", v:1, type:"page", payload:{path, title, canGoBack, canGoForward}} from what the viewer looked at
 // (a place, a tab, a plan day) and answers {source:"instafy-host", v:1, type:"command", command:{name:"navigate",
-// args:{dir}}}. The pure part runs offline; the browser part frames a real example like Studio does (needs Playwright:
+// args:{dir}}}. The pure part runs offline; the browser part frames a map like Studio does (needs Playwright:
 // UW_PLAYWRIGHT=/path/to/playwright, or one the pack finds; skipped without it; outside requests are blocked).
 // Run: node --test map-pack/tests/nav.test.mjs
 import { test, after } from 'node:test';
@@ -12,9 +12,9 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { previewSite } from './preview-fixture.mjs';
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// the example sites are kept out of this repository (too large); tests that open one skip without them
-const NO_EXAMPLES = fs.existsSync(path.join(HERE, '..', 'examples')) ? false : 'needs examples/ (not in this repository)';
 const SKILL = path.join(HERE, '..', 'skills', 'interactive-map');
 const ENGINE = path.join(SKILL, 'starter', 'engine');
 const N = await import(pathToFileURL(path.join(ENGINE, 'nav.js')).href);
@@ -107,8 +107,14 @@ test('the engine wires it: navigate is an accepted command, the ack lists page +
   bind.handle({ source: 'instafy-host', v: 1, type: 'command', command: { name: 'navigate', args: { dir: 'back' } } }, 'port');
   bind.handle({ source: 'instafy-host', v: 1, type: 'command', command: { name: 'eval', args: {} } }, 'port');
   assert.deepEqual(got, [['navigate', { dir: 'back' }]]);
-  const host = fs.readFileSync(path.join(ENGINE, 'host.js'), 'utf8');
-  assert.match(host, /supports: \[[^\]]*'page', 'navigate'[^\]]*\]/);
+  const { HostLink } = await import(pathToFileURL(path.join(ENGINE, 'host.js')).href);
+  for (const onSharedLocation of [undefined, () => {}]) {
+    const messages = [];
+    new HostLink({ onSharedLocation, emit: (type, payload) => messages.push({ type, payload }) }).ack({});
+    assert.equal(messages[0].type, 'layout-ack');
+    const { supports } = messages[0].payload;
+    assert.ok(supports.includes('page') && supports.includes('navigate'));
+  }
   for (const f of ['nav.js', 'engine.js']) {
     assert.doesNotMatch(fs.readFileSync(path.join(ENGINE, f), 'utf8'), /history\.pushState/, `${f}: pushState inside a frame joins the host's Back button`);
   }
@@ -124,14 +130,6 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uw-nav-'));
 const closers = [];
 after(async () => { for (const c of closers.reverse()) { try { await c(); } catch {} } fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
-function site(name) {
-  const dir = path.join(tmp, name);
-  fs.cpSync(path.join(HERE, '..', 'examples', name), dir, { recursive: true, filter: (p) => !/[/\\](snapshots|\.uwcache)([/\\]|$)/.test(p) });
-  fs.rmSync(path.join(dir, 'engine'), { recursive: true, force: true });
-  fs.cpSync(path.join(ENGINE), path.join(dir, 'engine'), { recursive: true });
-  return dir;
-}
-
 // the parent frames the site like Studio and keeps every "page" message; window.go(dir) sends the navigate command
 const PARENT = (src, siteOrigin) => `<!doctype html><meta charset="utf-8"><title>host</title>
 <style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%}</style>
@@ -146,8 +144,8 @@ const PARENT = (src, siteOrigin) => `<!doctype html><meta charset="utf-8"><title
   window.go = (dir) => f.contentWindow.postMessage({ source: 'instafy-host', v: 1, type: 'command', command: { name: 'navigate', args: { dir } } }, ${JSON.stringify(siteOrigin)});
 </script>`;
 
-test('in a Studio-like frame: a place, a tab and a plan day become pages; the host\'s ‹ › walk them', { skip: NO_EXAMPLES || (pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)'), timeout: 180000 }, async () => {
-  const dir = site('daan-coffee-walk');
+test('in a Studio-like frame: a place, a tab and a plan day become pages; the host\'s ‹ › walk them', { skip: pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)', timeout: 180000 }, async () => {
+  const dir = previewSite(tmp, 'coffee');
   const siteServer = createStaticServer(dir);
   const sitePort = await listen(siteServer, 0, '127.0.0.1');
   closers.push(() => new Promise((r) => siteServer.close(r)));

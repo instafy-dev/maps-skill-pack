@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { pipeline } from 'node:stream';
+import { createGzip } from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { parseArgs, makeOut, exists, UsageError, UserError } from './util.mjs';
@@ -26,7 +28,7 @@ export const helps = {
             space started again by itself). Log and pid: serve.log and serve.json in <dir>'s state folder (in an
             Instafy space the space's own folder, INSTAFY_CACHE_DIR; else <dir>/.uwcache). Prints the command that
             starts the same server in the foreground ("serve_cmd"). In Instafy a map is not detached: one
-            \`instafy preview open … --serve-cmd "uw host . --port {port}" --start\`, from <dir>, serves it and shows its card.
+            \`instafy preview open … --serve-cmd "uw host . --port {port}" --shared-location --start\`, from <dir>, serves it and shows its card.
   --stop    stop the background server of <dir>.`,
   snapshot: `snapshot <dir> [--out <dir>/snapshots] [--only desktop|mobile] [--hash "t=22&v=0.8"] [--eval "<js>"] [--tag name]
          [--thumb] [--scheme light|dark] [--wait ms] [--signal [--strict]] [--json]
@@ -110,7 +112,18 @@ export function staticHandler(root, { log = () => {}, refuse = null, identity = 
     // no Access-Control-Allow-Origin: other web pages the user opens must not read a local site's files
     const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', 'Accept-Ranges': 'bytes', 'Last-Modified': st.mtime.toUTCString(),
       'X-Content-Type-Options': 'nosniff' };
+    // Keep the editable files intact. Revalidate on each visit so a changed itinerary
+    // appears immediately, even when two edits have the same size and UTC second.
+    const tag = `"${st.size}-${st.mtimeMs}-${st.ctimeMs}"`;
+    headers.ETag = 'W/' + tag;
+    const compressible = st.size >= 2048 && /\.(?:m?js|css|(?:geo)?json)$/i.test(file);
+    if (compressible) headers.Vary = 'Accept-Encoding';
+    if (req.headers['if-none-match']?.split(',').some(v => [tag, headers.ETag, '*'].includes(v.trim()))) {
+      res.writeHead(304, headers);
+      return res.end();
+    }
     const range = req.headers.range;
+    let slice;
     if (range) {
       const m = range.match(/^bytes=(\d*)-(\d*)$/);
       let start, end;
@@ -122,13 +135,22 @@ export function staticHandler(root, { log = () => {}, refuse = null, identity = 
         res.writeHead(416, { 'Content-Range': `bytes */${st.size}`, 'Cache-Control': 'no-cache' });
         return res.end();
       }
-      res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
-      if (req.method === 'HEAD') return res.end();
-      return fs.createReadStream(file, { start, end }).pipe(res);
+      slice = { start, end };
+      headers['Content-Range'] = `bytes ${start}-${end}/${st.size}`;
     }
-    res.writeHead(200, { ...headers, 'Content-Length': st.size });
+    // Ranges above address the original bytes. Only compress full responses for
+    // clients that explicitly accept gzip, and stream without a second copy on disk.
+    const gzip = !slice && compressible && req.headers['accept-encoding']?.split(',').some(entry => {
+      const match = /^\s*gzip(?:\s*;\s*q\s*=\s*([\d.]+))?\s*$/i.exec(entry);
+      return match && (match[1] === undefined || Number(match[1]) > 0);
+    });
+    if (gzip) headers['Content-Encoding'] = 'gzip';
+    else headers['Content-Length'] = slice ? slice.end - slice.start + 1 : st.size;
+    res.writeHead(slice ? 206 : 200, headers);
     if (req.method === 'HEAD') return res.end();
-    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    const stream = fs.createReadStream(file, slice);
+    // pipeline closes the file and compressor if the viewer leaves mid-transfer.
+    pipeline(gzip ? [stream, createGzip({ level: 4 }), res] : [stream, res], () => {});
   };
 }
 

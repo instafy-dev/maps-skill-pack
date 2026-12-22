@@ -1,11 +1,12 @@
 // map-pack engine: small shared helpers (no dependencies). Kit-owned file: sites should not edit it.
 
 export const PALETTE = ['#e11d48', '#7c3aed', '#0ea5e9', '#16a34a', '#ea580c', '#db2777', '#0891b2', '#ca8a04', '#4f46e5'];
+export const SELF_COLORS = { coat: '#0688ee', trim: '#074a9a', lid: '#ff9216' };
 
 export const MODE_EMOJI = {
   train: '🚆', rail: '🚆', hsr: '🚄', metro: '🚇', subway: '🚇', mrt: '🚇', tram: '🚊', bus: '🚌', coach: '🚌',
   car: '🚗', drive: '🚗', taxi: '🚕', flight: '✈️', plane: '✈️', fly: '✈️', ferry: '⛴️', boat: '⛴️',
-  walk: '🚶', foot: '🚶', bike: '🚲', cycle: '🚲', scooter: '🛵',
+  walk: '🚶', foot: '🚶', run: '🏃', bike: '🚲', cycle: '🚲', scooter: '🛵',
 };
 
 export const reducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -333,7 +334,7 @@ export const LETTERS = ['A', 'B', 'C', 'D', 'E'];
 // letters never take the link / button blue or a teal (blue means "press me"; the pages have no teal)
 export const LETTER_COLORS = { A: '#6b4fa0', B: '#a16207', C: '#c0264e', D: '#3f6212', E: '#55524c' };
 export const CAT_COLORS = ['#6b4fa0', '#a16207', '#c0264e', '#3f6212', '#55524c', '#ca8a04'];
-export const THEME_COLORS = { walk: '#7c3aed', walkNight: '#7c3aed', heatPt: '#f97316' };
+export const THEME_COLORS = { route: '#7044cc', routeNight: '#9365ef', walk: '#7c3aed', walkNight: '#7c3aed', heatPt: '#f97316' };
 /** basis → what a person sees (ENGINE-SPEC-v0.2 §0.3; `modelled` / `inferred` show as estimated). The basis word is
  * shown only where it changes the meaning: an estimate says "Estimate", a maker's claim and a note say so. Measured,
  * routed, counted, register, filed and live values show just their source and date (the same trust line as Instafy's
@@ -405,7 +406,7 @@ export function ringCentroid(ring) {
 // ---------- the words the map writes itself (map.config.json "locale"; titles, asks and notes are the agent's) ----------
 export const LOCALES = ['en', 'sv'];
 const WORDS = {
-  en: { places: 'Places', layers: 'Map key', compare: 'Compare', plan: 'Plan', verdict: 'Verdict',
+  en: { places: 'Places', layers: 'Layers', compare: 'Compare', plan: 'Plan', verdict: 'Verdict',
     best: 'Best by your weights: {name}', bestFor: 'best for {who}', tie: 'Too close to call on what is measured so far', soFar: 'so far', close: '{a} and {b} are close',
     plenty: 'plenty ({n}+)', inside: 'inside', top: 'top {n}%', bottom: 'bottom {n}%',
     veryHigh: 'very high', high: 'high', medium: 'medium', low: 'low', veryLow: 'very low',

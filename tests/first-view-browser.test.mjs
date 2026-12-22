@@ -17,7 +17,7 @@
 // Offline: every request off this machine is held, then refused (no tiles, no sprite, no fonts).
 // Needs Playwright (UW_PLAYWRIGHT=/path/to/playwright, optionally UW_BROWSER_CHANNEL=chrome); skipped without it.
 // Run: UW_PLAYWRIGHT=… node --test tests/first-view-browser.test.mjs
-import { test, after } from 'node:test';
+import { test, after, afterEach } from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -36,7 +36,11 @@ try { pw = await loadPlaywright(); } catch { pw = null; }
 const skip = pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uw-first-view-'));
 const closers = [];
-after(async () => { for (const c of closers.reverse()) { try { await c(); } catch {} } fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+// Close each test's browsers and servers before the next one samples frames.
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) { try { await close(); } catch {} }
+});
+after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 const pt = (id, c, p) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: { id, ...p } });
 // a city break: the map was made on the city's centre (west of the old town), its base and sights are in the old town
@@ -112,7 +116,10 @@ async function openHosted(dir, ctxOpts, { w, h }) {
   const styleIn = () => frame.waitForFunction(() => { try { return window.uw.map.getStyle().layers.length > 0; } catch { return false; } }, null, { timeout: 30000 });
   // what the site said to its host (a host only reads its own frame's messages)
   const said = () => page.evaluate(() => window.__msgs.filter((m) => m && m.source === 'instafy-map' && m.v === 1).map((m) => ({ type: m.type, supports: m.payload?.supports })));
-  return { page, frame, errors, release, layout, size, styleIn, said };
+  const post = data => page.evaluate(([origin, data]) => {
+    document.getElementById('f').contentWindow.postMessage({ source: 'instafy-host', v: 1, ...data }, origin);
+  }, [new URL(frame.url()).origin, data]);
+  return { page, frame, errors, release, layout, size, styleIn, said, post };
 }
 
 /** The site in a frame of a host that behaves as Studio's preview pane: the frame from another origin with
@@ -150,15 +157,20 @@ window.mount();
   return { page, frame, errors, reload };
 }
 
-/** The colour the page shows at (x, y) of the viewport, from a screenshot decoded in the page itself. */
-async function pixel(page, x, y) {
-  const png = (await page.screenshot({ clip: { x, y, width: 2, height: 2 } })).toString('base64');
+/** Capture the viewport at (x, y), then decode the PNG in the page itself. */
+const capturePixel = (page, x, y) => page.screenshot({ clip: { x, y, width: 2, height: 2 } });
+
+async function decodePixel(page, png) {
   return page.evaluate(async (b64) => {
     const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode();
     const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
     const g = c.getContext('2d'); g.drawImage(img, 0, 0);
     return [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)];
-  }, png);
+  }, png.toString('base64'));
+}
+
+async function pixel(page, x, y) {
+  return decodePixel(page, await capturePixel(page, x, y));
 }
 const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
@@ -313,7 +325,7 @@ test('a touch pick with duplicate IDs asks for a new selection, then clears on E
 
 test('a fresh viewer resumes the private camera and layer toggles, then stops sending after location or follow', { skip, timeout: 120000 }, async () => {
   const dir = makeSite('resume');
-  const { page, frame, errors, release, size } = await openHosted(dir, { reducedMotion: 'reduce' }, { w: 1050, h: 700 });
+  const { page, frame, errors, release, size, post } = await openHosted(dir, { reducedMotion: 'reduce' }, { w: 1050, h: 700 });
   release();
   // A second server gives the same map a different viewer origin, as a Studio reload does.
   const fresh = async () => {
@@ -322,9 +334,6 @@ test('a fresh viewer resumes the private camera and layer toggles, then stops se
     closers.push(() => new Promise(resolve => site.close(resolve)));
     await frame.goto(`http://127.0.0.1:${port}/?instafy_host=studio`);
   };
-  const post = data => page.evaluate(([origin, data]) => {
-    document.getElementById('f').contentWindow.postMessage({ source: 'instafy-host', v: 1, ...data }, origin);
-  }, [new URL(frame.url()).origin, data]);
   // A layout ack also fences any earlier parent messages.
   const layout = async () => {
     await page.evaluate(() => { window.__msgs = window.__msgs.filter(m => m.type !== 'layout-ack'); });
@@ -403,6 +412,53 @@ test('a fresh viewer resumes the private camera and layer toggles, then stops se
   await frame.evaluate(() => uw.map.jumpTo({ zoom: 15 }));
   await layout();
   assert.deepEqual(await reports(), early, 'the presenter’s view is private');
+  assert.deepEqual(errors, []);
+});
+
+test('a private viewer stops saving and clears a chat pick before the first group frame, including after reload', { skip, timeout: 120000 }, async () => {
+  const { page, frame, errors, release, layout, post } = await openHosted(makeSite('view-group'),
+    { reducedMotion: 'reduce' }, { w: 1050, h: 700 });
+  release();
+  const handshake = async () => {
+    await frame.waitForFunction(() => window.__uwReady && !uw.map.isMoving());
+    await layout('light');
+    await post({ type: 'map-resume', selection: true, session: crypto.randomUUID(), view: null });
+    await page.waitForFunction(() => window.__msgs.some(m => m.type === 'layout-ack' &&
+      ['shared-location', 'map-selection', 'map-resume'].every(cap => m.payload.supports.includes(cap))));
+  };
+  await handshake();
+  await frame.locator('.uw-row[data-layer="sights"][data-id="sight"]').click();
+  await page.waitForFunction(() => window.__msgs.some(m => m.type === 'map-selection' && m.payload.selection?.featureId === 'sight'));
+  const overlay = Promise.withResolvers();
+  closers.push(() => overlay.resolve());
+  await page.route('**/engine/shared-map.mjs', async route => { await overlay.promise; await route.continue(); });
+  const peer = { id: 'walk', name: 'Walkmate', latitude: 47.266, longitude: 11.392, activity: 'walk', accuracy: 3, ageMs: 0 };
+  const group = (positions, reconnecting = false) => post({ type: 'shared-location', payload: { selfId: 'viewer', positions, reconnecting } });
+  await group([peer]);
+  await page.waitForFunction(() => window.__msgs.some(m => m.type === 'map-selection' && m.payload.selection === null));
+  await page.evaluate(() => { window.__msgs = []; });
+  await frame.evaluate(() => { uw.clearSelection(); uw.map.jumpTo({ zoom: 14 }); });
+  overlay.resolve();
+  await frame.locator('.uw-peer').waitFor();
+  await frame.waitForFunction(() => !uw.map.isMoving());
+  assert.equal(await frame.evaluate(() => uw.view().cam), null);
+  await group([], true);
+  await group([peer]);
+  await frame.locator('.uw-peer').waitFor();
+  await group([]);
+  await frame.locator('.uw-peer').waitFor({ state: 'detached' });
+  await frame.evaluate(() => uw.map.jumpTo({ zoom: 15 }));
+  const time = await frame.evaluate(() => { uw.reload(); return performance.timeOrigin; });
+  await frame.waitForFunction(t => performance.timeOrigin !== t && window.__uwReady, time);
+  await handshake();
+  await frame.evaluate(() => uw.map.jumpTo({ zoom: 16 }));
+  await frame.locator('.uw-row[data-layer="sights"][data-id="sight"]').click();
+  await page.evaluate(() => { window.__msgs = window.__msgs.filter(m => m.type !== 'layout-ack'); });
+  await layout('light');
+  await page.waitForFunction(() => window.__msgs.some(m => m.type === 'layout-ack'));
+  const reports = await page.evaluate(() => window.__msgs.filter(m => m.type === 'map-view' ||
+    m.type?.startsWith('map-selection') || m.type === 'location-request' || m.type === 'draft'));
+  assert.deepEqual(reports, []);
   assert.deepEqual(errors, []);
 });
 
@@ -567,6 +623,12 @@ test('in a host\'s frame, a map that cannot draw (settings or style that do not 
     'host-broken-settings': (dir) => fs.writeFileSync(path.join(dir, 'map.config.json'), '{ "title": '),
     'host-broken-style': (dir) => fs.writeFileSync(path.join(dir, 'style.json'), '{ "version": 8, '),
     'host-null-settings': (dir) => fs.writeFileSync(path.join(dir, 'map.config.json'), 'null'),
+    'host-missing-comparison': (dir) => {
+      const file = path.join(dir, 'map.config.json');
+      const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+      fs.writeFileSync(file, JSON.stringify({ ...cfg, question: { ask: 'Which stay?' } }));
+      fs.unlinkSync(path.join(dir, 'engine', 'question.js'));
+    },
     'host-broken-start': (dir) => {
       const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'map.config.json'), 'utf8'));
       fs.writeFileSync(path.join(dir, 'map.config.json'), JSON.stringify({ ...cfg, layers: 5 }));
@@ -626,10 +688,21 @@ test('in a dark host on a light device, a Reload is dark from its first frame: n
   const { page, frame, errors, reload } = await openStudioLike(dir, { viewport: { width: 640, height: 680 }, colorScheme: 'light' }, { w: 600, h: 640 });
   for (let i = 0; i < 300 && !frame(); i++) await page.waitForTimeout(100);
   await frame().waitForFunction(() => window.__uwReady === true, null, { timeout: 60000 });
+  // Sample the compositor directly. Waiting for page layout before every
+  // screenshot can miss the first frames while the map and itinerary load.
+  const cdp = await page.context().newCDPSession(page);
+  const sample = async () => {
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true,
+      clip: { x: 450, y: 150, width: 2, height: 2, scale: 1 } });
+    return Buffer.from(data, 'base64');
+  };
   for (let i = 1; i <= 3; i++) {
     await reload();
-    const t0 = Date.now(), seen = [];
-    while (Date.now() - t0 < 1500) seen.push([Date.now() - t0, lum(await pixel(page, 450, 150))]);
+    // Sample immediately after mounting. Decoding the previous PNG in the page
+    // between screenshots can hide the next frame during a slow reload.
+    const t0 = Date.now(), frames = [];
+    while (Date.now() - t0 < 1500) frames.push([Date.now() - t0, await sample()]);
+    const seen = await Promise.all(frames.map(async ([ms, png]) => [ms, lum(await decodePixel(page, png))]));
     const light = seen.filter(([, L]) => L > 70);
     assert.ok(seen.length >= 15, `sampled often enough: ${seen.length}`);
     assert.deepEqual(light, [], `reload ${i}: frames lighter than the dark host (ms, luminance): ${JSON.stringify(seen)}`);
@@ -638,4 +711,154 @@ test('in a dark host on a light device, a Reload is dark from its first frame: n
     assert.equal(await frame().evaluate(() => document.documentElement.dataset.uwHostTheme), 'dark');
   }
   assert.deepEqual(errors, []);
+});
+
+test('a hosted trip can change days, navigate and draft before streets load, without opening the base after reload', { skip, timeout: 90000 }, async () => {
+  const dir = makeSite('host-trip');
+  const file = path.join(dir, 'map.config.json'), cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const focus = { layer: 'stays', id: 'base' };
+  const sights = cfg.layers[0];
+  const visits = ['sight', 'park'];
+  const coords = [PLACES.sight, PLACES.hotel];
+  const data = (layer, features) => fs.writeFileSync(path.join(dir, layer.data), JSON.stringify({ type: 'FeatureCollection', features }));
+  data(sights, visits.map((id, i) => pt(id, coords[i], { name: i ? 'Park' : 'Bookshop' })));
+  const routes = ['sat', 'sun'];
+  cfg.version = 2;
+  cfg.plan = { days: routes.map((id, i) => {
+    const layer = { type: 'route', id, data: 'data/' + id + '.geojson' };
+    data(layer, [{ type: 'Feature', properties: { id, mode: 'foot', from: 'base', to: 'base', via: [visits[i]], duration_min: 18 },
+      geometry: { type: 'LineString', coordinates: [PLACES.base, coords[i], PLACES.base] } }]);
+    cfg.layers.push(layer);
+    return { title: id, focus, items: [{ ref: { layer: 'sights', id: visits[i] } }] };
+  }) };
+  fs.writeFileSync(file, JSON.stringify(cfg));
+  const { page, frame, errors, release, layout, said } = await openHosted(dir, { viewport: { width: 390, height: 624 }, hasTouch: true }, { w: 390, h: 624 });
+  await layout('light', { caps: { draft: true } });
+  await page.waitForFunction(() => window.__msgs.some((m) => m.type === 'ready'), null, { timeout: 12000 });
+  assert.equal(await frame.evaluate(() => window.__uwReady), false, 'capture still waits for tiles');
+  assert.deepEqual(await frame.evaluate(() => uw.config.plan.days.map((d) => d.route)), routes);
+  assert.equal(await frame.evaluate(() => uw.map.getLayoutProperty('uw-sun', 'visibility')), 'none');
+  await frame.locator('.uw-dayrow-h[data-day="1"]').tap();
+  assert.equal(await frame.evaluate(() => uw.map.getLayoutProperty('uw-sat', 'visibility')), 'none');
+  assert.equal(await frame.evaluate(() => uw.map.getLayoutProperty('uw-sun', 'visibility')), 'visible');
+  assert.match(await frame.evaluate(() => JSON.stringify(uw.map.getFilter('uw-sights'))), /"sight"/);
+  assert.match(await frame.evaluate(() => JSON.stringify(uw.map.getLayoutProperty('uw-sights', 'icon-image'))), /"park","uw:L:1:/);
+  await frame.locator('[data-tab="places"]').tap();
+  assert.ok(await frame.evaluate(() => !uw.map.getFilter('uw-sights')));
+  await frame.locator('[data-tab="plan"]').tap();
+  await frame.locator('.uw-item-go').tap();
+  const go = frame.getByRole('link', { name: /Walk there/ });
+  const dirLink = new URL(await go.getAttribute('href', { timeout: 5000 }));
+  assert.equal(dirLink.searchParams.get('travelmode'), 'walking');
+  assert.equal(dirLink.searchParams.get('origin'), null);
+  const target = [...PLACES.hotel].reverse().join(',');
+  assert.equal(dirLink.searchParams.get('destination'), target);
+  const pano = new URL(await frame.getByRole('link', { name: /Street View/ }).getAttribute('href'));
+  assert.equal(pano.searchParams.get('viewpoint'), target);
+  assert.equal(pano.searchParams.get('map_action'), 'pano');
+  await frame.getByRole('button', { name: 'More actions' }).tap();
+  await frame.getByRole('button', { name: 'Add to chat' }).tap();
+  const receipt = async (count, state) => {
+    await page.waitForFunction((n) => window.__msgs.filter((m) => m.type === 'draft').length === n, count);
+    return page.evaluate(([n, state]) => {
+      const payload = window.__msgs.filter((m) => m.type === 'draft')[n - 1].payload;
+      const frame = document.getElementById('f');
+      frame.contentWindow.postMessage({ source: 'instafy-host', type: 'draft-status', v: 1, payload: { id: payload.id, state } }, new URL(frame.src).origin);
+      return payload;
+    }, [count, state]);
+  };
+  const payload = await receipt(1, 'added');
+  assert.deepEqual(payload, { id: payload.id, text: 'Park (map · Day 2 · stop 1)' });
+  await frame.getByText('Added to your draft.', { exact: false }).waitFor();
+  await frame.getByRole('button', { name: 'More actions' }).tap();
+  await frame.getByRole('button', { name: 'Add to chat' }).tap();
+  await receipt(2, 'declined');
+  assert.equal(await frame.getByLabel('Place for chat').inputValue(), 'Park (map · Day 2 · stop 1)');
+  assert.ok(!(await said()).some((m) => m.type === 'ask' || m.type === 'intent'));
+  release();
+  await frame.waitForFunction(() => window.__uwReady);
+  assert.equal((await said()).filter((m) => m.type === 'ready').length, 1);
+  await frame.getByRole('dialog').getByRole('button', { name: 'Close' }).tap();
+  await frame.evaluate(() => uw.clearSelection());
+  await frame.locator('.uw-dayrow-h[data-day="1"]').tap();
+  const preview = frame.getByRole('button', { name: 'Preview walk' });
+  await preview.tap();
+  await frame.getByRole('button', { name: 'End preview' }).tap();
+  assert.equal(await frame.evaluate(() => uw.state.snap), 'half');
+  await preview.tap();
+  await frame.getByRole('button', { name: 'End preview' }).waitFor();
+  await page.touchscreen.tap(155, 110);
+  assert.ok(await frame.getByRole('button', { name: 'End preview' }).isHidden());
+  assert.deepEqual(await frame.evaluate(() => uw.state.selected), { layer: 'stays', id: 'base' }, 'stopping did not clear or change the selection');
+  await frame.waitForFunction(() => /card=0/.test(location.hash));
+  await Promise.all([frame.waitForNavigation(), frame.evaluate(() => location.reload())]);
+  await frame.waitForFunction(() => window.uw?.state.day === 1);
+  assert.ok(await frame.locator('.uw-dayrow-h[data-day="1"]').isVisible());
+
+  // A host without draft support and a blocked clipboard must still leave usable, selectable text.
+  await layout('light', { caps: {} });
+  await frame.waitForFunction(() => window.uw.host.layout?.caps.draft === false);
+  await frame.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await frame.locator('.uw-item-go').tap();
+  await frame.getByRole('button', { name: 'More actions' }).tap();
+  await frame.getByRole('button', { name: 'Copy for chat' }).tap();
+  assert.equal(await frame.getByLabel('Place for chat').inputValue(), 'Park (map · Day 2 · stop 1)');
+  assert.equal((await said()).filter((m) => m.type === 'draft').length, 2);
+  assert.deepEqual(await frame.evaluate(() => window.__uwErrors), []);
+  assert.deepEqual(errors, []);
+});
+
+test('chat references match numbered pins, keep the day for the base and leave other places plain', { skip, timeout: 45000 }, async () => {
+  const dir = makeSite('host-place');
+  const file = path.join(dir, 'map.config.json'), cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const focus = { layer: 'stays', id: 'base' };
+  const items = [{ ref: focus }, { ref: { layer: 'stops', id: 'stop' } }, { ref: { layer: 'sights', id: 'sight' } }];
+  cfg.plan = { days: [{ title: 'Sunday', focus, items }] };
+  fs.writeFileSync(file, JSON.stringify(cfg));
+  const prefix = 'A'.repeat(169); // truncation must not split an emoji or lose the stop number
+  fs.writeFileSync(path.join(dir, 'data/sights.geojson'), JSON.stringify({ type: 'FeatureCollection',
+    features: [pt('sight', PLACES.sight, { name: prefix + '📚'.repeat(50) })] }));
+  const { page, frame, errors, release, layout, said } = await openHosted(dir, {}, { w: 1050, h: 700 });
+  await layout('light', { caps: {} });
+  release();
+  await frame.waitForFunction(() => window.__uwReady && uw.host.layout?.caps.draft === false);
+  await frame.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (s) => { window.__copied = s; } } }));
+  const expected = prefix + ' (map · Day 1 · stop 2)';
+  for (const [layer, id, label] of [
+    ['stays', 'hotel', 'Square hotel'],
+    ['stays', 'base', 'Base hostel (map · Day 1)'],
+    ['sights', 'sight', expected],
+  ]) {
+    await frame.evaluate(([layer, id]) => uw.select(layer, id, { fly: false }), [layer, id]);
+    await frame.getByRole('button', { name: 'More actions' }).click();
+    await frame.getByRole('button', { name: 'Copy for chat' }).click();
+    assert.equal(await frame.evaluate(() => window.__copied), label);
+  }
+  assert.ok(!(await said()).some((m) => m.type === 'draft'));
+  await layout('light', { caps: { draft: true } });
+  await frame.waitForFunction(() => uw.host.layout.caps.draft);
+  await frame.evaluate(() => uw.select('sights', 'sight', { fly: false }));
+  await frame.getByRole('button', { name: 'More actions' }).click();
+  await frame.getByRole('button', { name: 'Add to chat' }).click();
+  await page.waitForFunction(() => window.__msgs.some((m) => m.type === 'draft'));
+  const text = await page.evaluate(() => window.__msgs.find((m) => m.type === 'draft').payload.text);
+  assert.ok(text.length <= 200);
+  assert.equal(text, expected);
+  assert.ok(!(await said()).some((m) => m.type === 'ask' || m.type === 'intent'));
+  assert.deepEqual(errors, []);
+});
+
+test('a requested trip lists the requested places while the first plan is being made', { skip, timeout: 45000 }, async () => {
+  const dir = makeSite('requested');
+  const file = path.join(dir, 'map.config.json'), cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  cfg.layers = [];
+  cfg.asked = [{ name: 'Old bookshop' }, { name: 'Park' }];
+  fs.writeFileSync(file, JSON.stringify(cfg));
+  const { frame, release } = await openHosted(dir, { viewport: { width: 390, height: 624 } }, { w: 390, h: 624 });
+  await frame.getByText('Old bookshop · Park').waitFor({ timeout: 12000 });
+  assert.doesNotMatch(await frame.locator('body').innerText(), /A blank map/);
+  release();
+  await frame.waitForFunction(() => window.__uwReady);
+  await frame.waitForTimeout(400); // let the normal debounced camera write run
+  assert.ok(!new URL(frame.url()).hash.includes('@='), 'the empty camera must not override a future plan');
 });

@@ -1,6 +1,6 @@
 // The map speaks the same plain words as Instafy's pages (spec §4.3-4.6): no emoji, glyph-only marks or jargon
 // ("registry", "routed", "lens", "Tune", "dB") in the sheet; an estimate says "Estimate"; each persona pick says why,
-// on its option's own line; the peek has one segmented row (Places, the map's own, Map key) whose chosen tab looks
+// on its option's own line; the peek has one segmented row (Places, the map's own, Layers) whose chosen tab looks
 // chosen (as a screen reader hears it); no
 // Adjust, 3D or whole-map button unless the map asks ("question.adjust"), and then Adjust holds them in words; no hint
 // over the pins; a light phone gets a light map. The best compare value is a check and a word. The plan's stops read
@@ -95,7 +95,7 @@ test('plain words on a question map and its compare sheet; the plan lists every 
     dark: window.uw.state.dark,
   }));
   assert.equal(focus.peekSegs, 0, 'the peek has one segmented row, the tabs');
-  assert.deepEqual(focus.tabs, ['Places', 'Compare', 'Map key'], 'one tab order on every map: Places, the map\'s own, the map key');
+  assert.deepEqual(focus.tabs, ['Places', 'Compare', 'Layers'], 'tab order on a comparison map');
   assert.equal(focus.adjust, 0, 'no Adjust on a map that did not ask for it');
   assert.equal(focus.lensRow, false, 'no empty row where Adjust was');
   assert.deepEqual(focus.fabs, ['uw-locate'], `on the map only the locate button (the info button is the attribution): ${focus.fabs}`);

@@ -7,10 +7,10 @@
 - **v0 works today with no keys.** Tiles come from OpenFreeMap. Places come from Overpass, search from Photon, routes from FOSSGIS OSRM, walk areas from FOSSGIS Valhalla, air from Open-Meteo and articles from Wikipedia. This is fine for prototypes and personal trip maps.
 - **v0 cannot run at Instafy scale.** Each free community service treats all of Instafy as one app. Their policies say heavy or platform use needs your own server. Overpass says apps that serve more than OSM mappers should run their own instance, because "only running your own instance sustainably serves your mission". The FOSSGIS Valhalla maintainers said at launch that their server "won't be usable for any production service for third parties".
 - **For production, self-host four things.** These are vector tiles (PMTiles on R2), the geocoder (Photon), routing and isochrones (Valhalla) and a place index (OSM + Overture). Pay for commercial weather and air (Open-Meteo API). In Taiwan, add MOENV air stations and TDX transit. My rough estimate is €250–550 a month plus ops time (§5).
-- **The design already keeps load low.** A built site calls only tile servers at runtime. All other data is fetched once by `uw.mjs`, cached, and written to `data/`. Keep it that way. It also makes attribution easy to trace.
+- **Most data is fetched at build time.** The viewer loads tiles, optional photos and live data as listed below. Routing from a GPS fix requires an explicit confirmation.
 - **One build-time read of tiles.** When Overpass cannot give rail track, `lines` reads it from at most 40 OpenFreeMap vector tiles per run (cached 30 days). OpenFreeMap's terms allow automated reads only as a bounded "offline download", and this read stays far inside those bounds. It is fine for v0. For the hosted product, self-host the tiles or get OpenFreeMap's written OK (§3.1a).
 - **The licence traps:**
-  - Google Maps Platform: link-outs only today. The Places UI Kit card is the one sanctioned in-page route (live, never stored); everything else from Google stays off our pages and out of `data/` (§7).
+  - Google Maps links open externally by default. A map author can add a public Street View scene for a point. Only Google serves the imagery (§7).
   - Nominatim bans vibe-coding platforms by name.
   - OSM-derived data files, such as the feel grid, are share-alike under ODbL.
   - Several free tiers are non-commercial only: Open-Meteo, Transitous, MapTiler, Stadia, GraphHopper and the Protomaps API.
@@ -23,13 +23,18 @@
 | When | What | From |
 |---|---|---|
 | In the viewer's browser, every visit | Vector tiles, fonts, sprites | `tiles.openfreemap.org` |
+| In the browser, on each confirmed route update | Current location, remaining destinations and finish | `routing.openstreetmap.de` |
 | In the browser, only when 3D is on | Terrain (terrarium PNG) | `s3.amazonaws.com/elevation-tiles-prod` |
 | At build time, by `uw.mjs` (cached in the shared cache; outside an Instafy space also the site's `.uwcache/`) | Places, lines, feel grid, search, routes, isochrones, air, Wikipedia | Overpass, Photon, OSRM, Valhalla, Open-Meteo, Wikipedia |
 | At build time, by `uw.mjs lines`, only for rail Overpass could not give (cached 30 days in `~/.cache/uw/basemap-tiles/`) | Rail track from the basemap's vector tiles (`transportation` layer, class `rail`) | `tiles.openfreemap.org` (TileJSON `/planet`, cached 1 day), at most 40 tiles per run (§3.1a) |
+| At build time, `uw gallery` | Public place name and city for a photo search | Wikimedia Commons search and file metadata API |
+| When a place card opens | Optional credited photos with no page referrer. Venue gallery pages and reviews open only on a separate tap. | Map author's photo sources, venue links and review links |
+| When the viewer selects **Follow me** on a map with street photos | Saved approach thumbnails in plan order, independent of movement. Larger images require a tap. | Panoramax image hosts. The image URLs identify the saved photographs. No live location is sent to street imagery services. |
 | At build time, by `uw.mjs photos` / `uw.mjs adapter` (cached in the shared cache: `UW_CACHE`, else `INSTAFY_CACHE_DIR`, else `~/.cache/uw/`) | Doorstep street photos (metadata; images load from Panoramax in the browser), Taiwan hotel registers, night markets | Panoramax, data.gov.tw, data.taipei, media.taiwan.net.tw |
 | On click, by `uw host` handlers | Licence checks, registered hotels nearby | The same cached Taiwan datasets |
 | In the browser, on tap | Panoramax thumbnails and 360° images (with credits) | `panoramax.osm.tw` and other instances |
-| Never | Google APIs (links are fine), Nominatim, scraped sites | — |
+| On tap of **Street View** for a configured point | Interactive panorama in a separate full-screen viewer. The request sends neither GPS nor the page referrer. | Google Maps shared embed URL |
+| Never | Google Maps Platform APIs, Nominatim, scraped sites | — |
 
 ## 3. Sources by dimension
 
@@ -114,6 +119,11 @@ forbidden, but it is not a clear fit either.
 
 ### 3.4 Routing and isochrones (walk, bike, drive)
 
+The map viewer has one optional live routing action. **Reroute** asks for confirmation before the browser
+sends the position and remaining coordinates directly to the FOSSGIS endpoint. Its [privacy notice](https://routing.openstreetmap.de/about.html)
+explains request logging. The viewer omits credentials and the referrer, requests no cache, and limits
+updates to one per second. `UW_OSRM` configures the CLI only. The public endpoint is for light personal use.
+
 | Source | Gives | Licence / terms | Key? | Limits | Proto | Prod |
 |---|---|---|---|---|---|---|
 | [FOSSGIS OSRM](https://routing.openstreetmap.de/about.html) (`routing.openstreetmap.de/routed-{foot,bike,car}`) | Routes with duration and distance | OSM data. You must show attribution **and a "fix the map" link**. Requests are logged | No | "One request per second max". "No scraping, no heavy usage". Valid User-Agent. The full policy is in German on fossgis.de, which blocked my fetch (unverified) | Yes | **No** |
@@ -192,7 +202,7 @@ There is no global measured noise layer. The pack estimates noise from OSM in `f
 | [Mapillary](https://www.mapillary.com/developer/api-documentation) | Street photos near a point, detected objects | Images are CC BY-SA 4.0. Show the Mapillary logo and a link ([terms](https://www.mapillary.com/terms) §11). No real-time navigation use. No unapproved data mining | Yes (client token) | 60k entity calls/min, 10k search calls/min, 50k tiles/day | With token | Yes |
 | [Panoramax](https://docs.panoramax.fr/) | Open, federated street photos. Meta-catalogue at `api.panoramax.xyz`; OSM Taiwan runs its own instance, `panoramax.osm.tw` | Licence depends on the instance: CC BY-SA 4.0 or Etalab 2.0 ([OSM wiki](https://wiki.openstreetmap.org/wiki/Panoramax)). Check each picture; `panoramax.osm.tw` is CC BY-SA 4.0 | No | No published rate limit (unverified); we keep to 2 requests/s and cache | Yes (`uw photos`) | Yes, with a thumbnail mirror at scale. **Taipei coverage is dense** (checked 11 Oct 2026): 180-420 photos per ~800 m box around each test hotel, half to two thirds 360°, mostly 2024-2026. Doorstep photos (≤ 40 m, facing the door) exist for Via (Jul 2026) and Lore (Jan 2026), none for Everstar (nearest ~110 m). About 1% are taken after 19:00 |
 | [Global Streetscapes](https://huggingface.co/datasets/NUS-UAL/global-streetscapes) (NUS) | 10M images across 688 cities with attributes (greenery, view, quality). ~198k in Taipei (prior) | Tables are CC BY-SA 4.0. Images come from Mapillary and KartaView under their terms | No | Bulk | Research | With care |
-| Google Street View | Panoramas at a point and heading | Standard terms: a plain "Street View ↗" link only; no embed or tiles next to a non-Google map, no indexes or ML from Street View. EEA billing: an in-card Embed/Maps JS panel looks allowed (to confirm with Google) | Link: no. Embed: yes | — | Link only (`links.streetview`) | Link; panel only under EEA billing after confirmation |
+| Google Street View | A fixed public scene or an external link | [Google’s embedding guidelines](https://about.google/brand-resource-center/products-and-services/geo-guidelines/). Keep the viewer separate from the map and leave attribution intact. | No key for a shared scene | Load on tap | [Optional shared scene](skills/interactive-map/reference/config.md#in-app-street-view) | Check applicable terms for commercial integrations |
 
 ### 3.12 Place enrichment
 
@@ -235,6 +245,7 @@ There is no global measured noise layer. The pack estimates noise from OSM in `f
 | `route` | FOSSGIS OSRM foot/bike/car | 1 request/s. Add the "fix the map" link |
 | `isochrone` | FOSSGIS Valhalla | 1 request/s. Cache by source feature id |
 | `air` | Open-Meteo Air Quality (CAMS) | One call per location. Label it "regional model" |
+| `gallery` | Wikimedia Commons search + image metadata | One public place per query, up to six candidates |
 | `wiki` | Wikipedia geosearch + extracts | One call at a time |
 | `legs`, `enrich`, `validate`, `serve`, `snapshot` | No network (they work on local files) | Durations for `legs` must come from the user or a timetable, never a guess |
 
@@ -298,12 +309,13 @@ The engine always shows "© OpenStreetMap contributors" and OpenFreeMap. MapLibr
 
 ## 7. Red lines
 
-- **Google Maps Platform: links, a live UI Kit card and chat grounding only; never baked, never summarised.** The rules (sources in §11):
-  - **Always allowed: link-outs.** Maps URLs ("Google Maps ↗", "Street View ↗" at a point and heading, "Transit directions ↗") use no API and no key. The pack's cards build them (`links`).
-  - **The one in-page exception: the Places UI Kit** (GA Essentials elements), a Google-drawn card that SST §15.1 allows next to a non-Google map. Load it on tap, keep Google's attribution, mark it off from our facts, and never store or summarise its content. Needs a key per site behind a gateway. Not in v0.2.
+- **Google Maps**
+  - Maps URLs use no API key. The pack builds external links from each point.
+  - For a public Street View scene, use only the URL from [Google Maps’ own embed HTML](https://support.google.com/maps/answer/7101463?hl=en&co=GENIE.Platform%3DDesktop). The viewer loads on tap, separately from MapLibre. Never scan for scenes, take screenshots of Street View imagery or copy it into site files.
+  - The Places UI Kit is a separate Google Maps Platform product. This pack does not include it.
   - **Chat, not page: Maps Grounding Lite** answers in Instafy chat with Google links (SST §10), never written into site files.
-  - **Never** (standard terms §3.2.3): Places data (names, ratings, reviews, hours, photos) stored in `data/`, copied into Compare or prompts, or used for our own counts or point-in-polygon analysis; Street View, Static images or Google 3D tiles on the same screen as our MapLibre map; content created from Google content or used to train models. Only `place_id` (and Street View `pano_id`) may be stored.
-  - **EEA billing changes the picture**: the non-Google-map ban falls away, so an in-card Street View panel looks allowed, but raw Places content is then barred next to any map. Decide where billing lives, then ask Google in writing.
+  - **Never** (standard terms §3.2.3): Places data (names, ratings, reviews, hours, photos) stored in `data/`, copied into Compare or prompts, or used for our own counts or point-in-polygon analysis; Street View, Static images or Google 3D tiles on the same screen as our MapLibre map; content created from Google content or used to train models. The optional public share URL is a link to the original scene. The pack stores no Street View imagery.
+  - For an integrated commercial app, review the [Google Maps Platform terms](https://cloud.google.com/maps-platform/terms) and the [EEA terms](https://cloud.google.com/terms/maps-platform/eea/maps-service-terms) where applicable. A public share URL does not establish approval for commercial use.
   - Do not fork the engine onto a Google basemap (pattern B): it breaks restyling and costs about 5x more.
 - **Nominatim (public): never.** Its policy names vibe-coding platforms. An LLM may suggest it only with a prominent link to the policy and its restrictions.
 - **ODbL share-alike.**

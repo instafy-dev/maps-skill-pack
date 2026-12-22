@@ -17,6 +17,7 @@ Every point, line and area comes from a command. Never type coordinates or inven
 | `air` | Open-Meteo Air Quality (CAMS model) | hourly PM2.5, PM10, NO₂, AQI; 7 days back, 3 ahead | street-level air. The grid is ~45 km outside Europe (~11 km in Europe) |
 | `feel` | Overpass (OSM) | calm, lively, green and amenities per cell, as percentiles **within this bbox** | measured dB, crowds, crime, cleanliness |
 | `enrich` | local `data/` files; OSRM table for `--route-to`; Overpass for an area's outline | counts in isochrones, nearest distance (to an area's edge, 0 = inside, when the target stands for a park or other area; + its hours), feel at the door and averaged over the walk area, walking minutes to the nearest X | anything not already fetched |
+| `gallery` | Wikimedia Commons file search and image metadata | candidates for [stop photos](config.md#place-photos-and-reviews) with credit and source page | confirming the subject or exact branch |
 | `wiki` | Wikipedia geosearch (≤10 km, ≤500 results) + Commons image credits | notable places, short extract, article URL, photo with author + licence | shops, hotels, current status |
 | `legs` | none; `--follow <lines layer>`: that OSM track | stop order and mode; with `--follow` the leg on the real track and its length ("194 km by rail") | durations: take them from the user or a timetable you opened (`--source`, `--source-url`), or leave them out; a leg with no connected track stays an arc |
 | `station` | Photon (OSM `railway=station`/`halt` only) | a city's main station (the city-named one, else main/central, else nearest the centre), zh/en name; `--kind hsr` the high-speed station (HSR-named objects next to it mark one that carries the plain city name) | whether it is the station the operator calls the main one in every case (read the alternatives); TRA/THSR station codes |
@@ -30,7 +31,8 @@ Every point, line and area comes from a command. Never type coordinates or inven
 | `adapter tw-hotels` | data.gov.tw 7780 (national lodging DB, daily) + 135464 (Taipei hotel register) | licence id, class, registered rooms, filed min/max room rates, match confidence | live prices (filed rates are a legal ceiling), reviews, B&Bs or tourist hotels outside these registers |
 | `adapter tw-night-markets` | data.gov.tw 121594 (Taipei 攤販集中場, Big5 CSV) + OSM | night-market points with their **permitted vendor hours** (not opening hours), OSM names/outlines, OSM-only markets (`--add-osm`, "hours not listed") | crowds, which stalls are open; markets outside Taipei city |
 | `host` handlers | the same datasets, at click time (cached ≤ 24 h: a re-check re-matches, it does not re-download) | `check_registry` (one licence claim per register, with the holder name each uses), `find_hotels_nearby` (registered hotels near a point: licence, class, rooms, filed rates, address) | anything not in those registers; English names (often missing: "No English name in the register") |
-| (runtime) | OpenFreeMap tiles; AWS terrarium terrain | basemap, 3D, relief | — |
+| [`outdoor`](outdoor.md) | OpenStreetMap via Overpass or local Overpass JSON | local walking and cycling route sections, refs, mapped colours, huts, viewpoints, springs and shelters | continuous coverage, waymark condition, access, closures or water quality |
+| (runtime) | OpenFreeMap tiles and AWS Terrain Tiles (Terrarium) | basemap, 3D, relief, contours and estimated Outdoor section profiles | surveyed heights or live conditions |
 
 **Watch out for** (all handled by defaults, but say so when it matters):
 - `--kinds cafe` = every `amenity=cafe`: in Taiwan that includes bubble-tea counters and chains; in the Netherlands
@@ -79,6 +81,26 @@ embed or frame), Amazon, Nike, Expedia (with Hotels.com, Vrbo), Trip.com, Tripad
 hotels; Maps URLs as links), RunRepeat, and any retailer whose terms nobody has checked yet. A path robots.txt
 disallows for `*` or a major AI agent is link only too. `uw cite` enforces the list and robots.txt.
 
+## Outdoor extracts
+
+Use `uw outdoor <site> --file trails/overpass.json` with local OpenStreetMap data in
+Overpass JSON format. Convert PBF extracts to that format first. Include `route`
+relations (`hiking`, `foot`, `bicycle`, `mtb`) with member way geometries and tags,
+plus parent superroutes where available. For outdoor places supply nodes or ways with
+`center`. Keep access tags and the original `osm3s.timestamp_osm_base` when available.
+The command caps the saved snapshot at 4 MB. Narrow the area if needed.
+
+Line colours come from `colour`, `color` or the first field of `osmc:symbol`. The map adjusts
+some hues for contrast and uses defaults for missing or unrecognised values. Check actual
+waymarks against the guide. For a guide GPX or GeoJSON track use [uw hikes](hikes.md).
+
+Only the CLI asks Overpass for the area. Panning and GPS tracking can load basemap and
+terrain tiles. Contours and profiles depend on [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/).
+Keep the [terrain credits](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
+When sharing the OSM extract, retain [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+and the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/) share-alike terms for derived
+databases. Check permissions separately for guide tracks and photos.
+
 ## Etiquette
 
 The scripts already rate-limit and cache. Don't work around them.
@@ -87,6 +109,8 @@ The scripts already rate-limit and cache. Don't work around them.
   - at most 1 request/s;
   - about 10k requests/day, **shared by everyone on the platform**;
   - keep bboxes ≤ 60 km², and use `--force-large` only when the user asks;
+  - for `outdoor`, prefer a local extract for areas above 60 km² or repeat use. It has a
+    25 s lookup budget and a 300 km² limit even for local extracts.
   - the scripts wait and retry (12 s, 35 s) on 504 and fall back to the mirror, all inside the command's time limit
     (`--timeout <s>`; defaults: places 45, areas 45, feel 90; one Overpass call ≤ 90 s over every mirror). A 429
     ("too many requests") is never retried: that mirror is not asked again this turn by any command, at least until
@@ -118,10 +142,12 @@ The scripts already rate-limit and cache. Don't work around them.
   retry storm, never another IP, account or mirror to get around it. Every request carries the pack's User-Agent
   with a contact URL (`INSTAFY_LOOKUP_CONTACT` adds the operator's own).
 - Never add Nominatim, any Google Maps API (Places, Directions, Street View, Air Quality), WAQI or scraping. Never fetch these services from `custom.js` at runtime. Fetch with scripts and write to `data/`.
-- **Google and Apple: links only.** Cards link out ("Street View ↗", "Google Maps ↗", "Look Around ↗", "Transit
-  directions ↗"); nothing from Google or Apple is fetched, stored, embedded or summarised. A plain Maps URL uses no
-  API and is allowed everywhere. Google content inside our page (the Places UI Kit card) needs a key and a gateway
-  and is not in this pack yet; never put Google ratings, reviews, hours or photos into `data/` or into text you write.
+- For [place photos and reviews](config.md#place-photos-and-reviews), use the author's own photos or images
+  permitted for display with their credit and source page. Link to the exact review listing. Never invent
+  a rating or copy visitor reviews into the map.
+- Google and Apple links open externally by default. A map author can add a [shared Street View panorama](config.md#in-app-street-view)
+  for a public point. Only a tap loads the Google viewer, with no GPS fix or page referrer. Use the exact shared
+  URL. Never scan for scenes or copy, cache or summarise Google imagery, ratings, reviews or hours.
 - Panoramax: max 2 requests/s (the scripts do it), cached like every answer. Data.gov.tw / data.taipei /
   media.taiwan.net.tw: one download per dataset per 24 h, cached in the shared cache (`UW_CACHE`, else
   `INSTAFY_CACHE_DIR`, else `~/.cache/uw/`) and shared by all sites.
