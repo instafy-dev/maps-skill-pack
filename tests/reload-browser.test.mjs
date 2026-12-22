@@ -172,11 +172,23 @@ test('a reload keeps a view on the Plan tab on the Plan: its day\'s base stays s
     // a change is saved and the view reloads: the Plan, as it was, the base still selected
     await reload(page);
     assert.deepEqual(await view(page), before, `${opts.viewport.width} px: the Plan tab stays open, with no card over it`);
-    // a place's card open when the reload comes stays open
+    // The agent adds photos while the traveller has this stop open.
+    const photo = { url: 'https://example.org/bolsa-' + opts.viewport.width + '.jpg', alt: 'Palácio da Bolsa',
+      credit: 'Test photographer', page: 'https://example.org/bolsa' };
+    await ctx.route('https://example.org/bolsa-*.jpg', r => r.fulfill({ contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><rect width="60" height="40"/></svg>' }));
     await page.evaluate(() => window.uw.select('sights', 'bolsa'));
     await page.waitForFunction(() => !document.querySelector('[data-panel="card"]')?.hidden, null, { timeout: 10000 });
     await page.waitForTimeout(400);
+    const image = page.locator('.uw-gallery-open img[src="' + photo.url + '"]');
+    assert.equal(await image.count(), 0);
+    const saved = spawnSync(process.execPath, [UW, 'set', dir, 'sights:bolsa', '--props-file', '-'],
+      { env, input: JSON.stringify({ gallery: [photo] }), encoding: 'utf8' });
+    assert.equal(saved.status, 0, saved.stderr);
     await reload(page);
+    await image.waitFor({ state: 'visible' });
+    assert.equal(await image.evaluate(img => img.decode().then(() => img.naturalWidth)), 60);
+    assert.equal(await page.locator('.uw-cardpanel .uw-gallery-credit').getAttribute('href'), photo.page);
     const card = await view(page);
     assert.deepEqual([card.shown, card.sel], [['card'], 'sights:bolsa'], JSON.stringify(card));
     await ctx.close();

@@ -124,3 +124,18 @@ test('handleMissing draws a night sign from the sprite image the first time a ti
   assert.deepEqual([...added.get('uw:night:ring').img.data], [...SPRITE.data]);
   assert.equal(added.get('uw:night:ring').o.sdf, true);
 });
+
+test('the pedestrian hatch softens at night without dimming a custom pattern or overriding opacity', () => {
+  const pattern = style.layers.find(l => l.id === 'road_area_pattern');
+  const map = fakeMap([pattern, { ...pattern, id: 'custom', paint: { 'fill-pattern': 'custom' } }]);
+  const look = new Look(map);
+  look.apply(1, 0);
+  const opacity = map.set.filter(x => x.prop === 'fill-opacity');
+  assert.deepEqual(opacity.map(x => x.id), [pattern.id]);
+  assert.ok(opacity[0].v > 0 && opacity[0].v < 0.25);
+  look.apply(0, 0);
+  assert.equal(map.set.filter(x => x.prop === 'fill-opacity').at(-1).v, 1);
+  const owned = fakeMap([pattern]);
+  new Look(owned, new Set([pattern.id + '|fill-opacity'])).apply(1, 0);
+  assert.ok(!owned.set.some(x => x.prop === 'fill-opacity'));
+});

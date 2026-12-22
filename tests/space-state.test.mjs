@@ -89,7 +89,7 @@ test('in a space, a site keeps no .uwcache/ of its own: the state, the jobs and 
   } finally {
     assert.equal((await uw(['host', 'lx', '--stop'])).code, 0);
   }
-  assert.ok(!(await answers(port)));
+  assert.ok(await until(async () => !(await answers(port))), 'the detached host closed its socket after SIGTERM');
   // outside a space: the folder's own .uwcache/, as before
   const local = await uw(['add-point', 'lx', '--layer', 'sights', '--at', '-9.1334,38.7099', '--name', 'Sé de Lisboa', '--id', 'se'], baseEnv());
   assert.equal(local.code, 0, local.err);

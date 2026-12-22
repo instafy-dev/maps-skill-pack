@@ -15,6 +15,7 @@ rejects anything else.
   "title": "Where to stay in Taipei",          // page title + sheet header
   "subtitle": "3 nights · late Oct",
   "view": { … }, "basemap": { … },
+  "defaultActivity": "walk",                // optional suggestion for group maps without an active route mode
   "time": { … }, "vibe": { … }, "air": { … },
   "layers": [ … ],
   "question": { … }, "verdict": { … },       // v0.2: what the map answers + the verdict strip
@@ -43,8 +44,9 @@ becomes an answer: lettered option pins, a verdict strip in the sheet, why-cards
 | `pitch`, `bearing` | `0` | Degrees |
 
 Don't type these: `uw fit <site>` writes them from the data (hand-picked points, routes and legs; walk areas when
-there is one subject point; or `--layers a,b`). The ↺ button returns to this view. A shared URL (`#@=lng,lat,zoom`)
-wins over it. A compass button appears when the map is turned; tap it for north-up.
+there is one subject point; or `--layers a,b`). A shared URL (`#@=lng,lat,zoom`) takes
+precedence. Outside navigation, the ↺ button restores the initial view. If the map is rotated,
+tap the compass to point north.
 
 ## basemap
 
@@ -53,7 +55,7 @@ wins over it. A compass button appears when the map is turned; tap it for north-
 | `style` | `"style.json"` | MapLibre style path or URL. The starter's is OpenFreeMap Liberty; edit it freely. |
 | `labels` | `"en"` | `"en"`: English where OSM has it, else local. `"local"`. `"both"`: English + local on two lines. |
 | `theme` | `"auto"` | `"auto"`: the map follows the time slider (day / dusk / night map). Without a time slider it follows the phone's dark mode. `"light"`, `"dark"`: fixed. Only the map changes: the sheet and buttons follow Studio's light / dark theme (else the phone's), never the slider. |
-| `terrain` | `false` | `true`: the 3D button shows terrain + hillshade (AWS terrarium). Off: 3D only tilts. |
+| `terrain` | `false` | `true`: 3D view shows terrain + hillshade (AWS terrarium). With terrain, relief and Outdoor off, 3D only tilts. |
 | `relief` | `false` | `true`: a soft hillshade also in 2D (mountains read at country zoom); implies `terrain`. Drawn under water. |
 | `exaggeration` | `1.35` | Terrain height factor in 3D (0.5-3). |
 | `overrides` | `[]` | Restyle basemap layers, applied after load (below). |
@@ -109,7 +111,7 @@ Drawn in order: later layers sit on top. Ids: letters, digits, `-`, `_`. Ids sta
 |---|---|---|
 | `id`, `type`, `data` | required | `type`: `points`, `lines`, `areas`, `grid`, `route`, `legs`, `heat`. `data`: path, URL, or an inline GeoJSON object. |
 | `title` | the id | Shown in Layers, Places and cards |
-| `group` | by type | Heading in the Layers tab (Places, Lines, Routes, Trip, Areas, Feel) |
+| `group` | by type | Heading in Layers (Places, Lines, Routes, Trip, Areas, Feel) |
 | `visible` | `true` | Starts on or off; users toggle it in Layers |
 | `style` | palette | See per type below |
 | `label` | none | Text under points: a property (`"name"` = English name where present) or a template `"{name} · {price}"` |
@@ -119,13 +121,13 @@ Drawn in order: later layers sit on top. Ids: letters, digits, `-`, `_`. Ids sta
 | `cluster` | `false` | Points only: emoji + count bubbles that zoom in on tap (never more than 3 zoom levels per tap). Use for > 80 points. `{ "radius": 36, "maxZoom": 14 }` breaks clusters up sooner (defaults 46 / 15). |
 | `linkedTo` | none | A points layer id. Features whose `for` equals the selected feature's id show strongly, others faint (walk areas per hotel). Selecting a point frames its linked area; its card gets a "10-min walk" button. |
 | `linkedIdle` | auto | What linked areas do while nothing is selected: `"faint"` (default with several origins) or `"show"` (default with one origin, e.g. one station). |
-| `time` | none | `[from, to]` hours: the layer shows only then (needs the time slider). The Layers tab shows this window itself, so don't repeat it in `note`. |
-| `animate` | `true` | Route layers: `false` removes "Walk it" |
+| `time` | none | `[from, to]` hours: the layer shows only then (needs the time slider). Layers shows this window itself, so don't repeat it in `note`. |
+| `animate` | `true` | Set to `false` to hide the route preview. |
 | `weight` | none | Heat only: numeric property used as weight |
 | `minzoom`, `maxzoom` | | Zoom range. City-scale point sets (span < 0.25°) hide below z9.5 unless `minzoom` is set. |
 | `legend` | none | One line of text under the layer's toggle |
-| `note` | none | Replaces the layer's grey subtitle in the Layers tab (keep it short; one line) |
-| `partial` | none | Written by `places` (a reason string) when its data is incomplete (a fallback provider of the places chain, `--limit` cut); removed by the next complete run. The Layers tab says "partial data"; enrich marks metrics made from it partial and the verdict shows a caveat chip. Don't set it by hand. |
+| `note` | none | Replaces the layer's grey subtitle in Layers (keep it short; one line) |
+| `partial` | none | Written by `places` (a reason string) when its data is incomplete (a fallback provider of the places chain, `--limit` cut); removed by the next complete run. Layers says "partial data"; enrich marks metrics made from it partial and the verdict shows a caveat chip. Don't set it by hand. |
 | `attribution` | file's `attribution` | Credit shown while the layer is visible (HTML allowed) |
 | `tier` | from `question` | `add-point` writes `"option"` for a new layer named like hotels/options/stays (until `uw question` runs these draw as plain pins), else `"support"`; `--tier` overrides. `places`, `feel`, `isochrone`, `areas`, `lines`, `wiki` and adapters register their layer with no tier: the question decides (not the answer = context). `"option"` (40 px lettered pins, never hidden), `"support"` (30 px badges, labels from z15.5), `"context"` (9 px dots; a badge from z16.5; hidden until a card mentions it). Without `question` every points layer is support. |
 | `budget` | none | Max features of this layer shown inside its tier's shared budget (the rest stay in Places / search) |
@@ -145,21 +147,39 @@ on every platform).
 
 | type | keys (defaults) | notes |
 |---|---|---|
-| `points` | `color` (palette), `emoji`, `size` `s`/`m`/`l` or px (`m` = 32) | Badge = coloured circle + emoji. `style.emoji` wins over each feature's `emoji`; leave it out to use per-feature emoji (mixed kinds). A feature `color` wins over `style.color`. Selected = bigger + pulsing ring. Votes 👎 fade a point. |
+| `points` | `color` (palette), `emoji`, `size` `s`/`m`/`l` or px (`m` = 32) | The Instafy theme draws [place icons](#place-icons) on coloured pins. Set `style.emoji` to use one emoji across the layer. A feature `color` wins over `style.color`. Selected = bigger + pulsing ring. Votes 👎 fade a point. |
 | `lines` | `color`, `width` (3.5), `opacity` (1), `dash` (`true` or `[2, 1.5]`) | `"color": "{colour}"` = per-feature property (OSM line colours from `lines`), fixed colour as fallback. White casing for legibility. |
 | `areas` | `color`, `opacity` (0.16), `outline` (`true`), `dash` | Fill + outline; the fill thins out at street zoom. |
 | `grid` | none | The feel grid from `uw feel`. Grey → teal → green by the vibe score; tap a cell for the breakdown (labelled estimated). Water cells (`water: true`) are transparent; the two outer rings fade so the grid has no hard edge. |
-| `route` | `color`, `width` (5), `dash` | Line + direction arrows (z13+). "Walk it" animates a walker along it (~6 s, camera follows; tap the map to stop); "Ride it" 🚲 for bike routes. |
+| `route` | `color`, `width` (5), `dash` | Line with direction arrows (z13+). **Preview walk** animates a walker. **Preview run** and **Preview ride** open the [3D player](#ride-preview-and-guidance) on running and cycling lines. |
 | `legs` | `color`, `width` (3.5) | Each feature = one leg; curved arcs in trip order with a mode badge (`mode`: train, hsr, metro, bus, car, taxi, flight, ferry, walk, bike…; or `emoji`) and `duration` label. Flights dashed; a leg back over the same pair curves the other way. The card shows "≈ N km straight line"; a leg with `"track": true` (`uw legs --follow`) is drawn on its own coordinates and shows "N km by rail" (`track_km`). `duration_source_url` / `timetable_url` = a "Timetable ↗" button; `source_url` on any point = "Source ↗". |
 | `heat` | none | Heatmap that fades into dots from z14.5 (dot colour: theme token `heat-pt`) |
 
-Colour keywords for `lines`, `route` and `areas`: `"color": "walk"` = the theme's walk ink (`walk` by day,
-`walk-night` at night; instafy: slate ink / warm grey), for walks and routes that are not an option's own;
-`"color": "letter"` on a layer `linkedTo` the question's options = each feature (by its `for`, or a route's `from`) takes its option's
-letter colour (A's walk area in A's colour), the rest the walk ink. Keep other layer colours away from the letter
+For new walking, running and cycling layers, `uw route` sets `style.color` to `"route"`. The colour follows
+the map's day or night look. Existing hex colours stay fixed.
+
+For `lines`, `route` and `areas`, `"color": "walk"` uses the theme's walk ink (`walk` by day,
+`walk-night` at night, slate and warm grey in Instafy). With `"color": "letter"` on a layer
+`linkedTo` the question's options, each feature (by its `for`, or a route's `from`) takes its option's
+letter colour (A's walk area in A's colour). Other features use the walk ink. Keep other layer colours away from the letter
 colours and from the interaction blue: validate warns when a layer colour is within ~20 ΔE of a letter in use.
 
 **Score formula** (grid): `night = h < 6 || h >= 19`; `s = (1-v)·calm_t + v·lively_t`; `score = 0.85·s + 0.15·green`.
+
+### Place icons
+
+The Instafy theme draws common place symbols as outlines on the map, in the Places list and on cards.
+The engine uses the feature's `emoji` and can use `kind` when the symbol is missing or a generic pin.
+Mixed layers with different outlines show a pin in Layers. The icons ship with the map and work offline.
+At the map edge, the selected label shifts inward. Notes leave room for the name when they can.
+
+To clarify a stop, such as a bridge tagged as a road, set `"place_icon": "bridge"` in the feature
+properties with `uw set`. This preserves the source classification. Available names are `pin`, `coffee`,
+`bridge`, `camera`, `train`, `bike`, `walk`, `run`, `car`, `museum`, `landmark`, `market`, `city`, `park`, `bed`,
+`food`, `bar`, `view`, `hike`, `ski` and `snowboard`. Other names are ignored.
+
+Route numbers and option letters keep priority on the map. A layer's explicit `style.emoji` takes
+precedence over the outline. Unrecognised emoji and the neutral theme retain their original rendering.
 
 ### Feature properties the engine reads
 
@@ -249,7 +269,7 @@ Write it with `uw question` (it reads labels, units and anchors from `data/metri
   against this map's own feel grid (a percentile, so a dense city never saturates); other metrics use `good`/`bad`
   anchors (metrics.json or the criterion), else min-max. Two options within 0.03 are called "close" in the persona
   line, never reordered. `"adjust": true` shows "Adjust" (Focus, the time and the 3D / whole-map buttons); without it a
-  question map has no Adjust and no 3D or whole-map button (pinch does both). `"adjust_weights": true` (implies
+  question map has no Adjust or whole-map button. On trips, 3D view is always in Layers. `"adjust_weights": true` (implies
   `adjust`) adds the weight sliders and calm-to-lively (only when the person asked to tune the ranking; the hash keeps `w=`).
 - Percentages are never shown bare: "top 5%" / "bottom 20%" of this map's blocks when a feel grid exists, else a word
   (very high … very low). A distance to an area's edge of 0 reads "inside" (or `phrase.zero`).
@@ -262,7 +282,7 @@ Write it with `uw question` (it reads labels, units and anchors from `data/metri
   with the verdict areas; `plan-route` numbers days/legs instead of letters; `explore` has no auto verdict.
 - Visibility with a question: the options layer, criterion layers, the lens's `show`, linked walk areas, plan routes
   and option/support tiers start visible; everything else starts hidden ("Hidden to keep the map clear · tap to
-  show" in the map key). An explicit `visible` always wins; an explicit `tier: "context"` stays hidden until mentioned.
+  show" under **Layers**). An explicit `visible` always wins; an explicit `tier: "context"` stays hidden until mentioned.
 
 ## verdict (v0.2)
 
@@ -306,9 +326,16 @@ card with "Show the evidence" (turns on the expert grid). The grid becomes an ex
 
 ## links (v0.2)
 
-Option and support cards get a row of link-out chips (≥ 44 px, open in a new tab, nothing embedded):
+Option and support cards have tap targets of at least 44 px. Links open in a new tab by default. Available links include
 `streetview` (Street View ↗ facing the door when `uw doorstep` wrote `sv_viewpoint` + `sv_heading`), `google`,
 `apple`, `lookaround` (Apple devices, or `"lookaround": true`), `directions`, `panoramax` (the photo's page).
+Default trip place cards show directions, **Street View** and **⋯** together. **⋯** opens chat actions when hosted,
+sharing, sources, other maps and available previews. Numbered stops and other pins opened from Plan use the
+active route's walking or cycling mode. **Run there** opens pedestrian directions. Other points keep the default transit link in Places.
+Explicit link lists and direction modes keep their configured behavior.
+On a trip, selecting a route line offers **Share** and, when animation is enabled, a preview.
+**Follow me** is available for the active day's walking, running or cycling line when location is enabled.
+Route lines omit the automatic **Open in Maps** shortcut because it can only send a single point.
 Context cards get `google` only. On by default for version 2; v0 configs keep "Open in Maps".
 
 ```jsonc
@@ -321,11 +348,80 @@ forms open the right place (look-around keeps the heading); the Panoramax `#focu
 the Google forms land on Google's EU cookie-consent page first (the target is kept), so what opens after consent is
 unconfirmed. Feature props used: `name`, `address`, `area`, `place_id`, `entrance`, `sv_viewpoint`, `sv_heading`.
 
+### In-app Street View
+
+To add a specific public panorama, open the exact scene in Google Maps on desktop. Choose **Share or embed image**
+then **Embed a map** and **Copy HTML**. In `map.config.json`, add a `streetviewEmbeds` object inside `links`.
+Use the point reference (`layer:pointId`, for example `sights:cafe`) as the property name and the complete, unchanged iframe
+`src` URL beginning with `https://www.google.com/maps/embed?pb=!` as the value. Omit the HTML. Never construct
+the URL, scan for scenes or add an API key. Check that the view matches the stop. Remove the entry if the point moves.
+
+Only a point that already offers `streetview` can use its scene. Tap **Street View** to load it from Google
+in a separate full-screen viewer. The request sends neither the page referrer nor a live location.
+Use **Back to map** to return or **Open in Google Maps** if the panorama cannot load.
+Unconfigured points keep **Street View ↗**. `uw.links` and link events still use the external URLs.
+
+### Place photos and reviews
+
+For trips and rides, try this by default once the route or plan is visible. Skip it if the traveller
+opts out. Work within the turn budget and keep the preview open. Prioritise the requested stop.
+
+1. For cafés and restaurants aim for 3–5 distinct views covering the entrance, room and food or drinks.
+   For landmarks aim for 2–4 views showing the place and how to recognise it. Match the exact branch
+   and address or landmark. Skip generic stock images, logos, nearby places and duplicate sizes.
+2. Check the venue's own page and use `uw gallery <site> --query "Public place name and city" --json`.
+   Send only public place names. An official website alone does not grant reuse rights. Each search reads
+   [Wikimedia Commons results](https://www.mediawiki.org/wiki/API:Search) and
+   [file metadata](https://www.mediawiki.org/wiki/API:Imageinfo) together. Use the returned description,
+   title, creator and licence as evidence. Keep `page` for attribution. No second file-page lookup is needed.
+   Check the actual subject. A view from a bridge may not show the bridge. Only keep permitted, clearly
+   identified photos. Use the exact `url`, `credit` and `page` and write short descriptive `alt` text.
+   Never guess a filename or scrape reviews. Skip a busy or unavailable source.
+3. Look for an external review listing for that exact branch. Add it when verified, even if there are
+   no photos. Skip uncertain items. One good photo is useful. If none qualify, leave the gallery out.
+   For a venue, check its own site for a public photo page for that exact branch. If verified, save the
+   HTTPS page as `gallery_url` even when its images cannot be reused. A link to the gallery section on
+   the venue page works too. Skip generic homepages, guessed URLs, raw images and unrelated galleries.
+   Never change a stop just to get pictures. Respect existing galleries on later edits.
+4. Save the verified fields on the existing point, leaving the route and source intact. Check
+   `uw validate <site> --signal` again and, when possible, open the card to check that images load.
+   Drop broken links. A failed search must leave the trip usable. `uw photos` is for street imagery.
+
+For a version 2 point, replace the example values with verified ones and omit unavailable fields.
+Use the actual layer and point ID.
+
+```sh
+uw set <site> <layer>:<id> --props-file - <<'JSON'
+{
+  "gallery": [
+    { "url": "data/market.jpg", "alt": "Market entrance facing the square",
+      "credit": "Market association", "page": "https://example.org/market/photos" }
+  ],
+  "gallery_url": "https://example.org/market/photos",
+  "reviews_url": "https://example.org/market/reviews",
+  "reviews_source": "City Guide"
+}
+JSON
+```
+
+Choose up to eight distinct photos of that place. For each, include a description, creator and applicable
+licence in the credit, and the HTTPS source page. Use HTTPS images or simple site paths like
+`assets/gallery/entrance.webp` or `data/market.jpg`. Use images you may display. Without a gallery, a
+credited `image` with `image_credit` and `image_page` also works. The card skips images that fail to load.
+
+Images load lazily when the point opens. The browser sends no referrer. The photo host still receives a request.
+Select a photo to enlarge it. Swipe or use the arrow keys. Back and Escape return to the same place.
+The optional **Venue photos** link opens `gallery_url` in a new tab only on a tap. It appears when
+there are no usable images or all thumbnails fail. The reviews link works independently.
+An HTTPS `reviews_url` and its short `reviews_source` (up to 48 characters) open the listing externally.
+Verify the listing's name and address. Keep ratings and visitor comments on the review site.
+These photos are separate from doorstep imagery and never appear as GPS navigation cues.
+
 ## photos (v0.2)
 
 `"photos": { "layers": ["hotels"] }` (also `"data": "data/photos.json"`, `"viewer": "builtin" | "pannellum" | "link"`).
 `uw photos` writes the file. Cards show a dated 16:9 doorstep thumbnail (`Jul 2026 · 25 m · ◐ 360°`) with the
-author credit always visible, or one row "📷 No street photo within 40 m (nearest 106 m) · Street View ↗". `uw photos`
+author credit always visible, or a short notice when no nearby photo was found. The Street View action appears only once on a default trip card. `uw photos`
 leaves out pictures taken from a bridge or expressway next to the door's street (the card says so). Tapping opens a full-screen viewer
 (360° photos: drag, pinch, "Look at the door"; Esc / back closes). Compare gets a "Photo of the entrance" row. Never replace a
 missing photo with a farther one.
@@ -410,7 +506,50 @@ UI-only intents. `"bind": { "parentOrigins": ["https://instafy.dev"], "results":
 - A host that said `hello` may hold an intent in a confirm tray: the button then says "sent to chat, waiting" (no
   "No agent" toast), and time spent waiting for a person does not count against `timeout_s`.
 
+## outdoor
+
+On plans with an `openmaptiles` vector source, **Layers → Outdoor** adds paths, peak labels,
+relief and optional contours. Outdoor enables terrain in **3D view**. It starts on for hikes
+and for trips with a saved snapshot.
+
+[uw outdoor](outdoor.md) writes this optional top-level setting and reserves `data/outdoor.geojson`.
+Keep it separate from `layers[]`. The snapshot has a local extent and an optional OSM date.
+
+```json
+"outdoor": { "data": "data/outdoor.geojson", "mode": "cycling" }
+```
+
+Mode picks the initially visible network (`hiking` by default, or `cycling`). Both toggles
+are independent of the active route. **Save to plan** keeps ideas in the browser, falling
+back to the current visit if storage is unavailable. It never writes to `plan.days`.
+
 ## plan
+
+For a meetup with different travel modes, use `plan.kind` set to `"routes"`.
+Each entry in `days` is a named choice. Give it its own route layer with one
+GeoJSON LineString. Put `properties.mode` on that feature, for example `"foot"`,
+`"run"`, `"bike"` or `"car"`. Finish every alternative with the same final point reference.
+
+```json
+"plan": { "kind": "routes", "title": "Meet at the café", "days": [
+  { "title": "Walk", "route": "walk", "items": [{ "ref": { "layer": "places", "id": "cafe" } }] },
+  { "title": "Bike", "route": "ride", "items": [{ "ref": { "layer": "places", "id": "cafe" } }] }
+] }
+```
+
+Each viewer picks a route in the plan or with `uw.setDay(index)` (zero-based).
+The first entry is the default. When you share, your own activity can select a
+matching route. An explicit route choice in the map takes precedence.
+The map uses direct distance to the meeting point across alternatives. It shows
+**Arrived** within 12 m when reported accuracy is also 12 m or better.
+Walking, running and cycling lines can additionally provide **Follow me** guidance.
+
+For hiking alternatives use [uw hikes](hikes.md). It writes `plan.kind` as `"hikes"`.
+Each entry in `days` then represents one trail with a distinct foot route, a start pin,
+and `hike` containing the source, walking minutes, distance, ascent and grade. Optional
+`hike.profile` contains [distance along track in km, elevation in metres] pairs.
+The selector switches tracks. Rebuild from the guide file for changes.
+The default trip shape below continues to mean days in sequence.
 
 ```json
 "plan": { "title": "Plan", "days": [
@@ -469,15 +608,151 @@ check leaves its places alone, and `uw validate` warns while they sit on differe
 place have none): nothing is planned on it, its row says "Departure", and the page's "N days" does not count it. A day's places should lie together: `uw validate` warns when
 one is far from the day's other places or nearer another day's (thresholds: `scripts/plan-checks.json`).
 
-Adds the Plan tab: one list of every day, the same day rows as Instafy's timeline page ("Sat 24 Oct · Taipei": the
-title before `: ` without a trailing "(…)"; the caption counts its items and what is not checked: "4 stops · 2 not
-checked"), the current day open under its row; a tap on another day's row opens it (one way through the days).
-`date` (optional, YYYY-MM-DD) puts the weekday and date first; a title that already
-starts with one ("Sat 24 Oct · Taipei", as `uw plan` writes) keeps it. The sheet's peek shows the plan summary, not
-the days. Opening a day sets the time (Adjust shows it),
-selects `focus`, shows its `route` layer (route layers named in any day show only on their day) and frames
-everything. Items with a `ref` are tappable (legs too). "Walk it" walks the day's route feature that starts at (or
-is `for`) the `focus`, so one route layer can hold one route per hotel. A `#d=3` link opens the Plan tab on day 3.
+A regular trip opens on Plan. A question or comparison can choose a different initial tab.
+With one or more days, the **Layers** button at the top right opens a dialog with layer visibility, **3D view** and credits.
+New layers from `uw route --day` use the day title. Rerouting preserves an existing layer title.
+Opening **Layers** keeps the current tab, selected stop and map position. Maps without days keep the **Layers** tab.
+On a trip, **Back to places** returns to the filtered list. When browsing without location tracking,
+switching from **Places** to **Plan** fits the selected day again.
+
+The day buttons stay visible above the itinerary. Switch days by tapping or with Left, Right, Home and End.
+`date` (optional, YYYY-MM-DD) puts the weekday and date first. Existing date prefixes stay intact.
+Opening a day sets the time, frames its stops and shows its route. A `#d=3` link opens day 3.
+Items with a `ref` are tappable, including legs. A text-only break has no pin.
+**Back to route** returns from a stop to the day's itinerary and fits the route above or beside it.
+Days without a route show **Back to plan**. While following, the overview includes any accepted reroute.
+
+### Ride preview and guidance
+
+For walking, running and cycling, `uw route` requests OSRM steps. The GeoJSON feature's optional
+`maneuvers` array sits alongside `geometry`. Each turn refers to a vertex by zero-based `index`.
+Rerun `uw route <site> --day 1` on an existing loop to refresh the line and steps together.
+Older routes and replies with missing or ambiguous steps still display the line without turn prompts.
+
+For a run use `uw route <site> --day 1 --mode run --pace 5:30`. The line uses
+the pedestrian profile. Its properties include `"mode": "run"` and
+`"pace_min_km": 5.5`. The estimated `duration_min` counts moving time only.
+New runs default to 6:00/km. Loop edits and manual reroutes retain the pace.
+**Preview run** uses the controls below with a 3D runner.
+
+On a cycling `LineString`, **Preview ride** follows a 3D cyclist without a location watch or
+a new routing request. Pause, scrub the timeline or cycle through 1×, 2× and 4× playback.
+**Previous stop** and **Next stop** pause at visits when the active day's pins match the line.
+**2D** switches to an overhead view. Reduced motion starts paused in 2D. **End preview** or
+Escape closes the player. The clock shows playback time. Use `duration_min` for the trip estimate.
+
+For a walking, running or cycling day with a single connected line, tap **Follow me** to start a location watch.
+The first reading zooms in. The distance shown with ± is the reported accuracy. **Weak** means the estimate exceeds 50 m.
+**Last fix** marks a reading that is at least eight seconds old or a temporary browser signal failure.
+Guidance hides live cues and waits for a new position before offering to reroute.
+A fresh reading clears this warning. **Stop following**, switching days, starting a route preview
+or leaving the page ends the watch.
+
+Runs, rides and walks with saved turns measure distance to each stop along the line. Walks without
+turns keep their direct distance estimates. Joining midway or returning after a detour needs successive
+fixes showing forward progress. Where multiple legs share a street, guidance waits for a clear
+match. While viewing another person or panning, personal turn cues stay visible.
+They hide when you lose the match or go off route.
+
+**Speak directions** appears on a live cue when the browser offers a local English voice.
+Speech starts muted. **Mute directions** stops it.
+
+On phones, Studio can expand the map during **Follow me**. You can return to Studio without
+ending the watch. **Stop following** ends it. The map sends two independent hints to Studio
+on this watch, `navigation: true` for the layout and `keepScreenAwake: true` for the display.
+One-time fixes and `uw.locate()` watches send neither hint.
+
+When Studio provides location, the map allows up to 90 seconds for initial permission prompts
+and the first position. You can stop while waiting. A denial ends the watch immediately.
+On a hike, the selected trail name stays visible until you stop following.
+“End of track” requires a precise fix near the endpoint and matching progress
+along the final section, so starting a loop at its finish does not end it.
+
+On iOS, Instafy can keep the screen awake during **Follow me** on walks, runs, hikes and rides.
+This starts after the host delivers a GPS fix and applies only while the map is visible in the
+foreground. Standalone runs and rides request a browser wake lock where supported.
+Power settings can prevent it. Keep the device unlocked.
+Studio pauses hidden watches and ends them on reload.
+
+**Face ahead** tilts the map, puts the marker below center and rotates the streets so your
+direction of travel is up. Buildings appear as flat footprints on the default layer to keep
+streets visible. **Face north** puts north at the top. While following, either choice preserves
+the zoom, sheet position, route and stops. Tap the chevron beside the next stop to show or hide
+the tabs without pausing the camera. **Layers** remains available with the sheet collapsed.
+
+**Full route** in the top right fits the active route, including a temporary reroute, and pauses
+the camera. Panning or manually rotating the map also pauses it. Location updates continue.
+While paused, **Face north** turns a rotated map in place without resuming follow mode.
+**Recenter** appears in the map controls only while paused. Tap it to resume the previous
+follow mode on the same watch. These controls never request new directions.
+
+Runs and rides with saved turns start in **Face ahead** unless reduced motion is enabled. In this view
+a 3D runner or cyclist follows your measured location, including on a detour. Walking and reduced motion
+use an arrow. Heading comes from GPS course or successive fixes far enough apart to exceed
+the reported uncertainty. Below 0.6 m/s or with accuracy worse than 25 m, a dot marks your
+position and the camera holds its last bearing. No compass permission is needed.
+While following a walk, run, ride or accepted reroute, a reliable match highlights the next stretch.
+The highlight tapers into the line. White chevrons move forward only along it to show route direction
+independently of your speed. They stay still with reduced motion. The usual line returns if you
+pan, tap **Full route**, stop following, go off route or lose a reliable match.
+
+### Street previews
+
+For a walking, running or cycling day, set `"links": { "approach": true }` to offer Street View near
+the next stop. Maps with a `photos` file also enable stop previews. Set `links.approach` to `false`
+to suppress all approach previews and thumbnail requests during a watch. Place cards keep their usual behavior.
+
+For a hard-to-spot entrance or junction, put a short `street_view` name on a note. This adds an approach
+without changing the itinerary or the stop count. A coordinate alone can offer an external link. A point
+reference can also use its saved Panoramax photo. For example, a note on an existing point could be
+
+```json
+{ "at": { "layer": "sights", "id": "passage" }, "text": "Walk your bike", "street_view": "East entrance" }
+```
+
+**Follow me** shows one street preview at a time, within 60 m along a walk or run, or 100 m along a ride.
+It needs a reliable route match, a fix within 20 m of the line and reported accuracy of 20 m or better.
+Ambiguous landmarks, detours, stale fixes and browsing away from the dot hide the cue.
+**×** dismisses that landmark for the current watch. Tap a thumbnail to open the viewer. Close it or
+press Escape to resume. The watch stays active until stopped. The photo date and camera distance
+refer to the saved landmark. Check current signs on the ground.
+
+Use `uw photos <site> --layer sights` for precomputed metadata. The map only previews a credited, dated
+image within the search radius and 40 m of the landmark, taken on the approach within 10 m of the route.
+A flat photo must face the target. A panorama must have a known camera heading and target angle.
+The viewer opens facing the landmark. Only Panoramax hosts listed in `engine/street-preview.mjs` are eligible
+for background thumbnails. Selecting **Follow me** loads those thumbnails in plan order, independently of
+GPS updates. Full images load on tap. With `photos.viewer` set to `link`, the approach skips embedded photos.
+
+A suitable Panoramax photo takes priority. Otherwise, a point with an [in-app scene](#in-app-street-view)
+offers **Open Street View near …**. Google loads the saved scene only when tapped. The watch stays active.
+
+The default **Street View ↗** link opens a saved viewpoint or a point 12 m before the target
+on the saved route, aimed toward it. Existing `links.show` and layer restrictions apply. Google chooses
+its nearest available panorama, which may be on another street. After a reroute only saved stop links
+remain eligible. No GPS-derived viewpoint or heading goes into a street link.
+
+### Updating the route
+
+**Reroute** and **Stop following** stay in the sheet during tracking. With a fresh fix, tap
+**Reroute**, choose the next stop or finish, then press **Update route**. A confirmed request uses
+the walking or cycling profile and preserves the later stops in order. When starting mid-route or beside a stop makes progress
+unclear, the map asks you to choose the next stop and can still warn about a detour.
+The browser sends the current fix, selected stop, remaining
+stops and endpoint to [routing.openstreetmap.de](https://routing.openstreetmap.de/about.html).
+The provider logs requests. No routing request runs on drift or a new GPS fix alone. Stops with
+ambiguous or missing pins may prevent rerouting. The new line and any replacement turns last
+for this watch only. If new steps are unavailable, old turns are cleared.
+If the lookup fails, the current line stays visible. Shared plans keep their saved geometry and times.
+The URL and default presenter view omit the camera during tracking or while centered on a location fix.
+When hosted in Studio, Share gives the place name because the viewer URL is private.
+
+On a walking loop, **Walk there** and **Street View ↗** open the selected point externally.
+Existing link settings still apply. **Preview walk** animates the route for the current focus.
+It uses the feature that starts at or is marked `for` the base when a layer holds multiple walks.
+Set `animate: false` on a route layer to hide its preview. For older trips without a `route`,
+a unique walking loop through all the day's stops in order is shown automatically.
+Use `uw validate` and `uw set <site> plan:day1 --route <layer>` to save the link explicitly.
 
 ## notes, votes, attribution, custom
 
@@ -505,8 +780,10 @@ is `for`) the `focus`, so one route layer can hold one route per hotel. A `#d=3`
   place of that name (nor a stop's own place one of that name in a day trip's town, named after a comma). validate warns while any remain (ask the user for their addresses), and fails an entry beside its own
   pin. Optional `hint` replaces "Send its street address to add it."
 - `votes`: `{ "<featureId>": { "up": ["Kim"], "down": [] } }`: chips on cards and list rows (write them from chat).
-  Each viewer's own 👍/👎 is kept in their browser and merged in.
-- `attribution`: extra credit strings (HTML allowed), shown in the map credits and the Layers tab.
+  Each viewer's own 👍/👎 is kept in their browser and merged in. On ordinary trips, **Pick** and **Nope**
+  are limited to decision options and the compared layer. Set `"votes": {}` to enable voting on the trip.
+  Saved votes leave ordinary pins and lists unchanged until voting is enabled again. Hiking plans omit voting.
+- `attribution`: extra credit strings (HTML allowed), shown in the map credits and Layers.
 - `custom`: path of an ES module whose default export receives the `uw` API (below). Errors show a toast, the map keeps working.
   It runs before a shared link's selection is applied, so cards show what it adds.
 - `css`: path of a stylesheet loaded after `engine.css` (chrome tweaks; `.uw-…` classes).
@@ -514,12 +791,12 @@ is `for`) the `focus`, so one route layer can hold one route per hotel. A `#d=3`
 ## theme
 
 The chrome's look (sheet, side panel, buttons, chips, tabs, cards, toasts, verdict strip, compare) and the colours
-the engine draws itself (letter pins, default layer colours, the walk trail, the basemap at night). It does not touch
-your layer colours or `style.json`; `basemap.theme` still decides day / night for the map.
+the engine draws itself (letter pins, default layer colours, routes, the walk trail, the basemap at night).
+Explicit layer colours and `style.json` stay unchanged. `basemap.theme` still sets the map's day or night look.
 
 - `"instafy"` (default, also when the key is missing): the same look as Instafy's plain pages (the
   `instafy bind init --starter …` pages share these colours, corners and dark mode). Paper white and ink, warm slate
-  greys, blue `#0066AC` (dark `#2D7CD7`) only for the one filled button, links and focus; the chosen tab or lens is a
+  greys, blue `#0066AC` (dark `#2A72C6`) only for the one filled button, links and focus; the chosen tab or lens is a
   neutral fill with a check, not blue; 8 px buttons (never pills), 12 px inputs and boxes, 16 px panels; "est." and
   sources are quiet grey captions; charcoal dark mode and a charcoal night map.
 - `"neutral"`: the engine's look before themes (indigo accent, navy night). Use it to keep an older site exactly as it was.
@@ -539,7 +816,9 @@ Main tokens (all `--uw-*`; engine.css lists every one with both presets' values)
 | `btn-bg`, `btn-fg`, `btn-ring`, `sel-bg`, `sel-fg`, `sel-ring` | secondary buttons; the selected lens, toggled button and best compare cell |
 | `tab-on-bg`, `tab-on-fg`, `tab-on-shadow`, `tabs-fill`, `tab-bar`, `tab-radius`, `tab-inset` | the tab group (instafy: a segmented control, the selected tab raised; neutral: an underline) |
 | `check`, `cross`, `good`, `est-bg`, `est-fg`, `up-*`, `down-*`, `stale` | ✓ / ✗ marks, best value, "est." basis (neutral preset), vote chips |
-| `letter-a` … `letter-e`, `cat-1` … `cat-6`, `palette`, `walk`, `walk-night`, `me` | option letters, Adjust criteria colours, default layer colours, walk ink ("Walk it" trail, `"color": "walk"`) by day / at night, your location |
+| `letter-a` … `letter-e`, `cat-1` … `cat-6`, `palette`, `walk`, `walk-night`, `me` | option letters, Adjust criteria colours, default layer colours, walk ink ("Preview walk" trail, `"color": "walk"`) by day / at night, your location |
+| `route`, `route-night` | `"color": "route"` by day and at night (Instafy `#7044cc` and `#9365ef`) |
+| `trail-selected`, `trail-muted`, `trail-preview` and their `-night` variants | Outdoor section, surrounding trails and preview while a section is open. The elevation chart and line sample use the same selected color as the map. Closing the section restores waymark colors. Set these drawn tokens at the top level of `theme`. |
 | `area-quiet`, `area-lively`, `area-green`, `area-amenities` (+ `-day` / `-night` variants of quiet / lively), `heat-pt` | named-area fills by lens, heat dots |
 | `time-ramp`, `vibe`, `vibe-ramp`, `score` | time slider gradient, calm ↔ lively colours |
 | `night-bg`, `night-land`, `night-water`, … `night-sky`, `day-sky`, `dusk`, `dusk-water`, `night-water-mix` | the basemap at night / dusk (`night-water-mix` 0-1: how far water moves to `night-water`; instafy 0.98) |
@@ -555,7 +834,7 @@ rule wins over them):
   `@media (prefers-color-scheme: dark) { html:not([data-uw-host-theme="light"]) .uw-root { … } }` and
   `html[data-uw-host-theme="dark"] .uw-root { … }`. Restyle only when the person asks; the default matches their
   other Instafy pages.
-- Drawn tokens (`letter-*`, `cat-*`, `palette`, `walk`, `walk-night`, `area-*`, `heat-pt`, `night-*`, `dusk*`,
+- Drawn tokens (`letter-*`, `cat-*`, `palette`, `walk`, `walk-night`, `route`, `route-night`, `area-*`, `heat-pt`, `night-*`, `dusk*`,
   `day-sky`): the engine reads them once from `<html>` at load, before the `"css"` file arrives. Set them as top-level
   keys of `"theme"` (validate warns when they sit inside `light` / `dark`, which the engine would read only in the
   mode the page opened in), or in `:root { … }` in index.html's own `<style>`.
@@ -599,6 +878,97 @@ the first touch on the map.
 the map's layout-ack keeps saying it is opening the map until the `ready` event). A map that cannot draw (settings or
 a style that do not load, a start that breaks) shows why and sends `ready` at once; both marks stay as they were, so
 the card keeps its picture. `window.__uwErrors` lists problems.
+
+### Group location in an embedded map
+
+The optional `shared-location` capability in `layout-ack.supports` advertises
+`activities`, an array of `{id, label}` entries for `walk`, `run`, `hike`, `bike`, `drive`,
+`ski` and `snowboard`. A new acknowledgement can suggest a different first entry
+when the active route loads or changes. The active route's mode takes priority
+over the optional top-level `defaultActivity`. For free movement at a ski resort,
+use `"defaultActivity": "ski"`. Without either suggestion the default is `walk`.
+Respect the viewer's explicit selection. On an otherwise empty free-roam map,
+this setting keeps the panel to the title and group controls. A custom map
+without a default also collapses its empty prompt while a group is visible.
+Requested places, other tabs and pin details still appear normally.
+The host controls consent, membership, location access and ending a session.
+Use only a trusted map site. Its scripts can see the positions sent to the frame.
+
+On a phone in landscape, the first fresh location you share folds an untouched
+plan below the title and group controls. Tap the title or chevron to show or
+hide the plan. Later location updates leave your choice in place.
+
+After the layout handshake, the parent can send a full snapshot by `postMessage`
+to the map's exact origin while the viewer is joined and the map is visible.
+
+```json
+{
+  "source": "instafy-host", "v": 1, "type": "shared-location",
+  "payload": {
+    "selfId": "viewer",
+    "lastSeenIds": [],
+    "positions": [
+      { "id": "peer", "name": "Jo", "latitude": 47.26, "longitude": 11.39,
+        "accuracy": 6, "heading": 45, "activity": "bike", "ageMs": 300 }
+    ]
+  }
+}
+```
+
+Use opaque IDs. Include the viewer's fix only when sharing. Send at most nine
+positions. Accuracy is in metres, optional heading is degrees clockwise from north,
+and `ageMs` is the current age of each reading on every send. Omit withdrawn
+members immediately. Send an empty array when leaving or hiding. The map rejects
+untrusted messages and clears hidden frames. It independently ages readings at four
+seconds and drops them at eight, including time spent loading the optional renderer.
+Group fixes stay out of map layers, links, stored records and presenter views.
+The host should also prevent preview capture while sharing.
+
+The camera and avatars move between confirmed positions and stop at the latest
+reading. For regular one-second readings, each step can absorb up to 100 ms of
+delivery jitter without changing when a fix goes stale. On a straight stretch,
+the camera and rider keep their usual pace for the first second. If the next
+update is late, they slow to a stop together over the last part of the step.
+A correction to accuracy or heading at the same point does not restart the
+step. Small changes in the
+reported gap between two bikes leave the zoom steady. When two figures would
+overlap, the selected person stays visible and a
+line connects the other person's label to their position. The figures separate
+again once there is room to keep both visible through a slight turn.
+Reduced motion shows new positions directly. Two flat pins separate as soon as
+their tap targets clear each other.
+
+For peers in the frame, include `lastSeenIds: []` to indicate support for expired
+positions. When a peer's position expires while sharing, omit their fix and list
+their previously visible alias in `lastSeenIds`. Even a private viewer with no
+positions can then keep a label. At eight seconds the map discards the position,
+course and route match. Only a name, activity portrait and elapsed time remain
+visible. Refresh the list with each snapshot. Its entries expire after eight
+seconds without confirmation. Omit a paused or departed peer from both arrays
+immediately. A complete clear has neither positions nor last-seen entries.
+
+When an active sharer's device reports it is offline, send `positions: []`
+with `reconnecting: true` immediately. For a transient request failure while
+the device still reports it is online, Studio allows up to 3.5 seconds for
+recovery before sending this empty snapshot. The map keeps aging its existing
+positions during that time. Retries never extend the grace period.
+
+The empty snapshot clears all fixes and labels. Keep `selfId` and member aliases
+stable within the session. For someone sharing, keep the flag on peer-only
+snapshots until their next accepted upload. For someone watching privately,
+mark the gap and clear the flag on the first successful read in the same session.
+During recovery the map remembers the camera choice
+in memory using only the viewer and selected person's aliases. It resumes following
+that person (including **You**) on an unmarked snapshot with a position less than
+four seconds old. If another fresh position arrives first, the map waits up to eight
+seconds for the selected person before fitting the group. For a peer previously
+confirmed by a roster-aware host, a new marked outage restarts that wait on
+the next successful recovery. A continuing `lastSeenIds` entry keeps the selection
+without restoring a cleared label or marker. Omitting the peer from both arrays
+on a confirmed roster update cancels the wait. Moving the camera,
+choosing another view or starting guidance cancels the pending choice.
+Send an empty array without the flag on pause, denial, leave, session replacement
+or hiding to cancel the choice before reusing aliases.
 
 ## Layout rules (for custom.js)
 

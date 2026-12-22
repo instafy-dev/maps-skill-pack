@@ -18,7 +18,8 @@
 // Applying a view never echoes it back (a presenting frame ignores apply-view, and only the person's own pointer, wheel
 // and key events count as "interact").
 
-export const FOLLOW_TYPES = ['present', 'apply-view', 'apply-tap'];
+import { FOLLOW_TYPES } from './host.js';
+export { FOLLOW_TYPES };
 export const MAX_VIEW_BYTES = 2048;
 export const VIEW_GAP_MS = 100; // at most 10 views a second
 export const TAP_GAP_MS = 200; // at most 5 taps a second
@@ -47,7 +48,7 @@ export function parseState(raw) {
   const at = out['@'] ? out['@'].split(',').map(Number) : null;
   const w = {};
   for (const kv of (out.w || '').split(',')) { const [k, x] = kv.split(':'); if (k && x != null && isFinite(+x)) w[k] = +x; }
-  return { t: num(out.t), v: num(out.v), s: out.s || null, off: out.off ? out.off.split(',') : [], on: out.on ? out.on.split(',') : [], d: num(out.d),
+  return { ...(out.card === '0' ? { card: false } : {}), t: num(out.t), v: num(out.v), s: out.s || null, off: out.off ? out.off.split(',') : [], on: out.on ? out.on.split(',') : [], d: num(out.d),
     at: at && at.length >= 3 && at.every(isFinite) ? at : null, p: out.p ? out.p.split(',').map(Number) : null,
     l: out.l != null ? out.l : undefined, w: Object.keys(w).length ? w : null };
 }

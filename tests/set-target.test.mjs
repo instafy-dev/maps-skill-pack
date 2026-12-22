@@ -106,6 +106,12 @@ for (const [id, ref] of [['day1', 'plan:day1'], ['day-1', 'plan:day-1'], [1, 'pl
     assert.match(bare.stderr, /--as feature.*--as day/);
     assert.equal(read(config), before);
     const guard = picked(read);
+    for (const flags of [guard, ['--as', 'feature'], [...guard, '--as', 'day']]) {
+      const route = set(ref, ...flags, '--route', 'walk');
+      assert.equal(route.status, 2, route.stderr);
+      assert.match(route.stderr, /--route is for a day|without a map selection/);
+      assert.equal(read(config), before);
+    }
     const result = set(ref, ...guard, '--note', 'Pier access');
     assert.equal(result.status, 0, result.stderr);
     const updated = JSON.parse(read(config));

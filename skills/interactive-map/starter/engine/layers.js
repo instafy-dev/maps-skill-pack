@@ -1,5 +1,6 @@
 // map-pack engine: turning config layers into MapLibre sources/layers.
 // Kit-owned file: sites should not edit it.
+import { placeIcon, placePath } from './place-icons.mjs';
 import { nightInk, NIGHT_SIGN, nightSignImage } from './look.js';
 import { PALETTE, THEME_COLORS, MODE_EMOJI, arc, center, bbox, lineCoords, timeFilterExpr, inWindow, parseColor, mix, rgba, ringCentroid } from './util.js';
 
@@ -93,13 +94,14 @@ export function badgeGlyph(text, size, box) {
   return svg;
 }
 
-export function drawBadge({ emoji, color = '#64748b', d = 32, ring = false, dot = false }) {
+export function drawBadge({ emoji, icon, color = '#64748b', d = 32, ring = false, dot = false }) {
   const pr = PR(), pad = 5;
   const W = Math.ceil((d + pad * 2) * pr);
   const c = document.createElement('canvas'); c.width = c.height = W;
   const g = c.getContext('2d', { willReadFrequently: true }); g.scale(pr, pr);
   const cx = d / 2 + pad, r = d / 2;
-  g.shadowColor = 'rgba(15,23,42,0.32)'; g.shadowBlur = 5; g.shadowOffsetY = 1.5;
+  const path = placePath(icon);
+  g.shadowColor = path ? 'rgba(15,23,42,0.18)' : 'rgba(15,23,42,0.32)'; g.shadowBlur = 5; g.shadowOffsetY = 1.5;
   g.beginPath(); g.arc(cx, cx, r, 0, Math.PI * 2); g.fillStyle = '#ffffff'; g.fill();
   g.shadowColor = 'transparent';
   if (ring) {
@@ -107,7 +109,15 @@ export function drawBadge({ emoji, color = '#64748b', d = 32, ring = false, dot 
   } else {
     g.beginPath(); g.arc(cx, cx, r - Math.max(2, d * 0.075), 0, Math.PI * 2); g.fillStyle = color; g.fill();
   }
-  if (emoji) {
+  if (path) {
+    const [red, green, blue, alpha] = parseColor(color) || [0, 0, 0, 1];
+    // The disc is backed by white, including the centre of a preview marker.
+    const light = ring || alpha * (255 - (red * 0.299 + green * 0.587 + blue * 0.114)) < 115;
+    const scale = d * 0.65 / 24;
+    g.translate(cx - 12 * scale, cx - 12 * scale); g.scale(scale, scale);
+    g.strokeStyle = light ? '#24221f' : '#fff'; g.lineWidth = 1.9; g.lineCap = g.lineJoin = 'round';
+    g.stroke(new Path2D(path));
+  } else if (emoji) {
     g.font = `${Math.round(d * (ring ? 0.56 : 0.52))}px ${EMOJI_FONT}`;
     fillCentred(g, emoji, cx, cx, pr, d * 0.045);
   } else if (dot) {
@@ -186,6 +196,9 @@ export function handleMissing(map, id) {
   if (parts[1] === 'L') {
     const [, , letter, color, d, emoji] = parts;
     ensureLetter(map, letter === '•' ? null : letter, color, +d || 40, emoji || null);
+  } else if (parts[1] === 'place') {
+    const [, , icon, color, d, r] = parts;
+    if (placePath(icon)) ensureIcon(map, null, color, +d || 32, r === 'r', icon);
   } else if (parts[1] === 'cl') {
     const [, , color, emoji, ...rest] = parts;
     const p = drawPill({ color, emoji: emoji === '•' ? '' : emoji, text: rest.join(':') });
@@ -208,10 +221,10 @@ function addNightSign(map, id) {
 }
 
 export function iconKey(emoji, color, d, ring) { return `uw:${emoji || '•'}:${color}:${d}${ring ? ':r' : ''}`; }
-export function ensureIcon(map, emoji, color, d, ring = false) {
-  const key = iconKey(emoji, color, d, ring);
+export function ensureIcon(map, emoji, color, d, ring = false, icon = null) {
+  const key = iconKey(placePath(icon) ? `place:${icon}` : emoji, color, d, ring);
   if (!map.hasImage(key)) {
-    const { img, pixelRatio } = drawBadge({ emoji, color, d, ring, dot: !emoji });
+    const { img, pixelRatio } = drawBadge({ emoji, icon, color, d, ring, dot: !emoji });
     map.addImage(key, img, { pixelRatio });
   }
   return key;
@@ -219,17 +232,29 @@ export function ensureIcon(map, emoji, color, d, ring = false) {
 
 const isTemplate = (s) => typeof s === 'string' && /^\{[\w:.-]+\}$/.test(s.trim());
 const tplKey = (s) => s.trim().slice(1, -1);
-// style.color keywords (lines, routes, areas): "walk" = the theme's walk ink (--uw-walk by day, --uw-walk-night at
+// "route" uses the day/night route palette. For lines, routes and areas, "walk" = the theme's walk ink (--uw-walk by day, --uw-walk-night at
 // night); "letter" = on a layer linkedTo the question's options, each feature takes its option's letter colour
 // (features with no lettered option fall back to the walk ink)
-export const COLOR_KEYWORDS = ['walk', 'letter'];
+export const COLOR_KEYWORDS = ['walk', 'letter', 'route'];
+export function keywordInk(style, night = false) {
+  if (style === 'route') return night ? THEME_COLORS.routeNight : THEME_COLORS.route;
+  return night ? THEME_COLORS.walkNight : THEME_COLORS.walk;
+}
 const isKeyword = (s) => COLOR_KEYWORDS.includes(s);
+const colorKey = style => style === 'letter' ? '_lc' : isTemplate(style) ? tplKey(style) : null;
+
+// Route overlays use the same property precedence as the underlying line.
+// For a keyword the current map theme supplies the fallback.
+export function routeColor(layer, props) {
+  const style = layer.style.color, key = colorKey(style);
+  return props.color || (key && props[key]) || (isKeyword(style) ? undefined : layer.color);
+}
 /** Colour expression: feature `color` prop, then {prop} template (or the option letter), then fixed colour. */
 function colorExpr(style, fallback) {
   const parts = [['get', 'color']];
   let fixed = fallback;
-  if (style === 'letter') parts.push(['get', '_lc']);
-  else if (isTemplate(style)) parts.push(['get', tplKey(style)]);
+  const key = colorKey(style);
+  if (key) parts.push(['get', key]);
   else if (typeof style === 'string' && !isKeyword(style)) fixed = style;
   return ['to-color', ...parts, fixed];
 }
@@ -297,11 +322,11 @@ export class Layers {
     this.stack.push({ id: spec.id, rank }); this.stack.sort((a, b) => a.rank - b.rank);
     return spec.id;
   }
-  /** "walk" / "letter" colour keywords: the walk-ink fallback flips with the night look */
+  /** The fallback colour follows the map look independently of the surrounding UI. */
   inked(L, id, prop) {
     const c = L.style.color;
     if (!isKeyword(c)) return;
-    this.own.push({ id, prop, fn: (k) => colorExpr(c, k === 'n' ? THEME_COLORS.walkNight : THEME_COLORS.walk) });
+    this.own.push({ id, prop, fn: (k) => colorExpr(c, keywordInk(c, k === 'n')) });
   }
   /** register paint colour that flips for the night look */
   themed(id, prop, day, night) { this.own.push({ id, prop, day: parseColor(day), night: parseColor(themeNight(night)) }); }
@@ -343,7 +368,7 @@ export class Layers {
       visible: this.ctx.visibleOf ? this.ctx.visibleOf(def) : def.visible !== false,
       // with a question, an option's walk area is part of the option (tapping inside it is not a new selection)
       selectable: def.selectable != null ? def.selectable !== false && t !== 'heat' : t !== 'heat' && !(this.ctx.question && t === 'areas' && def.linkedTo && def.role !== 'verdict'),
-      color: isKeyword(style.color) ? THEME_COLORS.walk : plainColor(style.color, null), emoji: style.emoji || null, size: SIZES[style.size] || (typeof style.size === 'number' ? style.size : SIZES.m),
+      color: isKeyword(style.color) ? keywordInk(style.color) : plainColor(style.color, null), emoji: style.emoji || null, size: SIZES[style.size] || (typeof style.size === 'number' ? style.size : SIZES.m),
       // time windows only apply when the time slider is on (otherwise the default hour would hide things forever)
       linkedTo: def.linkedTo || null, time: Array.isArray(def.time) && this.ctx.config?.time?.enabled ? def.time : null,
       cluster: !!def.cluster, compare: !!def.compare, mapLayers: [], sources: [], data: null, byFid: new Map(), error: null,
@@ -437,14 +462,15 @@ export class Layers {
     return this.add_points_v0(L);
   }
   /** shared per-feature icon/colour prep */
+  prepPoint(L, p, size = L.size) {
+    const emoji = L.emoji || p.emoji, color = parseColor(p.color) ? p.color : L.color;
+    const n = stopNumber(p, emoji);
+    p._placeIcon = placeIcon(this.ctx.theme, p, L.emoji);
+    p._icon = n ? ensureLetter(this.map, n, color, size) : ensureIcon(this.map, emoji, color, size, false, p._placeIcon);
+    p._emoji = emoji || ''; p._color = color;
+  }
   prepPoints(L, size = L.size) {
-    for (const f of L.data.features) {
-      const p = f.properties;
-      const emoji = L.emoji || p.emoji, color = (typeof p.color === 'string' && parseColor(p.color)) ? p.color : L.color;
-      const n = stopNumber(p, emoji);
-      p._icon = n ? ensureLetter(this.map, n, color, size) : ensureIcon(this.map, emoji, color, size);
-      p._emoji = emoji || ''; p._color = color;
-    }
+    for (const f of L.data.features) this.prepPoint(L, f.properties, size);
   }
   glow(L, sid, rank) {
     if (!L.style.glow) return;
@@ -472,8 +498,7 @@ export class Layers {
         p._icon = ensureLetter(map, o.letter, color, 40, o.letter ? null : emoji || '•');
         p._letter = o.letter || ''; p._color = color; p._emoji = emoji; p._short = o.short || p.name_en || p.name;
       } else {
-        const color = (typeof p.color === 'string' && parseColor(p.color)) ? p.color : L.color;
-        p._icon = ensureIcon(map, emoji, color, SIZES.s); p._emoji = emoji; p._color = color; p._letter = '';
+        this.prepPoint(L, p, SIZES.s); p._letter = '';
       }
     }
     L.optionIds = optIds;
@@ -567,14 +592,7 @@ export class Layers {
     // city-scale point sets turn into a blob at country zoom: fade them out below z9.5 unless the layer says otherwise
     const b = bbox(L.data.features);
     if (b && L.def.minzoom == null && Math.max(b[2] - b[0], b[3] - b[1]) < 0.25) L.autoMinzoom = 9.5;
-    for (const f of L.data.features) {
-      const p = f.properties;
-      // an explicit style.emoji wins (so "make cafés 🍵" is a config edit); otherwise each feature's own emoji
-      const emoji = L.emoji || p.emoji, color = (typeof p.color === 'string' && parseColor(p.color)) ? p.color : L.color;
-      const n = stopNumber(p, emoji);
-      p._icon = n ? ensureLetter(map, n, color, L.size) : ensureIcon(map, emoji, color, L.size);
-      p._emoji = emoji || ''; p._color = color;
-    }
+    this.prepPoints(L);
     // cluster: true, or { "radius": 46, "maxZoom": 15 } to break clusters up sooner (smaller radius / lower maxZoom)
     const co = typeof L.def.cluster === 'object' && L.def.cluster ? L.def.cluster : {};
     const sid = this.src(L, '', L.data, L.cluster ? { cluster: true, clusterRadius: Math.max(10, Math.min(120, co.radius ?? 46)), clusterMaxZoom: Math.max(8, Math.min(18, co.maxZoom ?? 15)) } : {});
@@ -725,10 +743,26 @@ export class Layers {
   add_route(L) {
     const st = L.style, w = st.width || 5;
     const sid = this.src(L, '', L.data);
-    const zw = (add) => ['interpolate', ['linear'], ['zoom'], 11, Math.max(2, w * 0.6) + add, 15, w + add, 18, w * 1.6 + add];
-    const width = zw(0);
+    const outdoor = this.ctx.outdoor?.network;
+    // Keep a stripe of the selected trail visible on both sides of a coincident trip.
+    // The purple line still shows direction and wins the click on a shared segment.
+    const zw = (add, slim) => {
+      const stop = size => outdoor && slim
+        ? ['case', ['==', ['global-state', 'outdoorTrail'], true], Math.min(size + add, slim), size + add]
+        : size + add;
+      return ['interpolate', ['linear'], ['zoom'], 11, stop(Math.max(2, w * 0.6)), 15, stop(w), 18, stop(w * 1.6)];
+    };
+    const width = zw(0, 2.8);
+    if (L.selectable && outdoor) {
+      // The active route takes precedence over marked trails that share its path.
+      const id = `uw-${L.id}-hover`;
+      this.ml(L, { id, type: 'line', source: sid, layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': colorExpr(st.color, L.color), 'line-width': zw(11),
+          'line-opacity': ['case', ['boolean', ['feature-state', 'hovered'], false], 0.32, 0] } }, RANK.route - 1);
+      this.inked(L, id, 'line-color');
+    }
     this.ml(L, { id: `uw-${L.id}-casing`, type: 'line', source: sid, layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': 'rgba(255,255,255,0.95)', 'line-width': zw(4), 'line-opacity': this.linkedOpacity(L, 1, 0.3) } }, RANK.route);
+      paint: { 'line-color': 'rgba(255,255,255,0.95)', 'line-width': zw(4, 4), 'line-opacity': this.linkedOpacity(L, 1, 0.3) } }, RANK.route);
     this.themed(`uw-${L.id}-casing`, 'line-color', 'rgba(255,255,255,0.95)', 'rgba(10,15,28,0.9)');
     this.ml(L, { id: `uw-${L.id}`, type: 'line', source: sid, layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-color': colorExpr(st.color, L.color), 'line-width': width, 'line-opacity': this.linkedOpacity(L, 1, 0.3),
@@ -765,7 +799,8 @@ export class Layers {
       const mid = path[Math.floor(path.length / 2)];
       const mode = String(p.mode || '').toLowerCase();
       const emoji = p.emoji || MODE_EMOJI[mode] || '➜';
-      const icon = ensureIcon(this.map, emoji, color, 30, true);
+      p._placeIcon = placeIcon(this.ctx.theme, { emoji });
+      const icon = ensureIcon(this.map, emoji, color, 30, true, p._placeIcon);
       badges.push({ type: 'Feature', geometry: { type: 'Point', coordinates: mid }, properties: { id: p.id, name: p.name, _icon: icon, _label: p.duration ? String(p.duration) : '' } });
       p._emoji = emoji; p._icon = icon; p._color = color;
       addStop(coords[0], p.from_name || p.from, p.from_id);

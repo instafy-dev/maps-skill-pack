@@ -13,25 +13,19 @@ for, what is unverified, and one map. Build that, in this order.
 
 ## Phase A: the trip on a map (≤ 4 min)
 
-**0. Parse, don't ask.** Never stop to ask, even on a vague ask ("two weeks in <country>"): build. List the stops
-in travel order with nights each, the start date and who travels. Keep everything the user fixed; fill only the
-gaps, with these defaults: 2 adults, mid-range hotels, a balanced pace, the length they gave (none: 7 nights), a
-start date inside the window they named, stops you choose for the season. State every filled gap in ONE line for the
-reply, e.g. `Assumed: 2 adults, mid-range, arrive Fri 7 May, Porto 3 nights then Lisbon 4 (7 nights), flying home
-from Lisbon.` Split free nights by what each
-stop offers (a big city with day trips gets more than a pass-through town), not by a fixed pattern. Stays are hotels
-unless the user asks for hostels or says the budget is tight (an unknown party counts as hotels). Nights must add
-up to the trip length; dates come from `uw plan`, never typed by hand. The trip ends where the traveller flies home:
-a loop names its first stop again; a one-way route ends at a city with an international airport (or its last leg
-goes back to one), and the `Assumed:` line says where they fly out ("flying home from Taipei"), so the last day never
-strands them.
+**0. Parse, don't ask.** Never stop to ask, even on a vague ask. Keep what the traveller fixed. Fill only gaps.
+Default to 2 adults, mid-range hotels, a balanced pace, the length they gave (none: 7 nights), a start in their
+window and stops suited to the season. Use hostels if requested or on a tight budget. Give more nights to stops
+with more to do. Check the total. Dates come from `uw plan`. End a loop at its first stop and a one-way trip at
+an international airport city. State every filled gap in ONE line including where they fly home from, e.g.
+`Assumed: 2 adults, mid-range, arrive Fri 7 May, Porto 3 nights then Lisbon 4 (7 nights), flying home from Lisbon.`
 
 **1. Site.** `uw geocode "<country or first city>"`, then
 `uw new sites/<slug> --title "<Country> by train" --subtitle "7–14 May · 7 nights" --ask "<the question in your words, ≤ 60 characters>" --center <lng,lat> --zoom 7 --expect "<Stop>:<nights>,…" --asked "<place>, …"`
-(its folder under `sites/`, as every page's, is `<site>` below; the ask is the map's heading, e.g. "Two weeks in
-Taiwan by train": never the user's message pasted in; `--expect` is the route from step 0: every stop the user
-named or you chose, so `uw validate` fails while one is missing; `--asked`, always: `""` for none).
-Then its card at once (SKILL.md step 3), before any lookup: a slow lookup can cost the map content, never its card.
+(its folder under `sites/`, as every page's, is `<site>` below; write the heading yourself. Include all stops in
+`--expect` for validation. Give `--asked`, always: `""` for none).
+Then its card at once (SKILL.md step 3), before any lookup. Open views show the first visits automatically.
+For named visits, run step 5 after step 3, before research or routes. Finish any draft before the final check.
 Next, two or more places: steps 2-6 in `reference/several-stops.md` (read it whole), then Phase B here. One place:
 "One base", next.
 
@@ -45,7 +39,11 @@ instead of steps 2-5:
    --layer stops --query "<City>" --country "<Country>" --kind city --id <slug> --props '{"nights":N}'`. "N days" is
    N nights unless the user gave dates; one day is 0. The plan has a dated day per night and no departure day: they
    leave the day after, which the stay line's dates end on.
-2. **Stays** in the area you recommend staying in (a page you read says why), from `uw stay`, never from memory:
+2. **Stays**. Only if they say they have a room, skip hotels and use `--props '{"nights":N,"stay_arranged":true}'`
+   for that stop in step 1 (existing stop: `uw set <site> stops:<slug> --props '{"stay_arranged":true}'`).
+   Pin their starting point in `base`, label an approximate area as such, omit `--stays stays` and set each
+   day's `focus` to that pin after step 5.
+   Otherwise, in the area you recommend staying in (a page you read says why), from `uw stay`, never from memory:
    `uw geocode "<area>, <City>"`, then
    `uw stay <site> --near <its lng,lat> --near-label "<area>" --stop <slug>` (`--kinds hotel` unless the person asked
    for hostels or said the budget is tight; a reason each). The base is the rank-1 stay; each day starts and ends
@@ -62,9 +60,9 @@ instead of steps 2-5:
    day's theme: that day's places come from it (step 4), unmarked; a day it describes is one day: `uw plan …
    --day "<their words>: <id>,<id>"`, the days in the person's order, the words starting with "day N" when they say
    which ("the first day", "on Friday").
-4. **Places by area**, before the plan: per day an area worth the day (a neighbourhood, a district a ride away, a day
+4. **Places by area**, before the final plan: per day an area worth the day (a neighbourhood, a district a ride away, a day
    trip), 2-3 sourced places in it (Phase B step 1, with `"stop":"<slug>"`). Never put a place on a day because a list
-   had room. Every full day gets its places before the plan: `uw plan` refuses one with fewer than two.
+   had room. Every full day needs two places for the final plan. A short draft (exit 2) is a starting point.
 5. **Plan**: `uw plan <site> --stops stops --ids <slug> --nights N --start <date> --stays stays --sights sights,food,daytrips`.
    Every day is a loop from the base: a stop's places are grouped by area (the closest share a day, in walking
    order, the area nearest the base first; every day, the arrival day too, gets a place before any gets a second).
@@ -74,6 +72,8 @@ instead of steps 2-5:
 **Days that hang together.** `uw plan` and `uw validate` warn when a day has a place far from its other places, or
 nearer another day's ("day places: …"). Move it to the day named, in the items and both days' texts, or rebuild with
 `uw plan …` again. A day trip far out of town is judged on its own.
+
+For walking loops, follow “A walk for each day” below. Link each with `uw set <site> plan:day1 --route walk1`.
 
 ## Phase B: make it worth following (one step at a time, while the turn clock shows more than ~3 min left)
 
@@ -143,6 +143,29 @@ rather than reply. Sights come from `uw cite` in this turn, never from a browser
 4. Optional, if time is left: licence chips on the stays where a lodging register covers the area (`uw adapter
    list --at <lng,lat>`), doorstep photos (`uw photos <site> --layer stays`), what the region file suggests.
 
+**One city with dated visits.** After opening an empty map, `uw itinerary --help` shows how to
+pin the base and visits and make a first plan with one command. Check the matches and order.
+For an existing plan, `uw route <site> --day 1 --mode foot` builds and links a walking loop from its
+focus and visits. Use `--mode bike` for a ride. For an undated ride see [rides.md](rides.md).
+To change only one routed day, give its number, all the new `--via` pins and revised `--text`.
+A pause without its own pin takes `--pause "1:30-minute coffee break"` after visit 1.
+
+**A walk for each day on foot.** After planning, check each day's `focus` and visit order. For a loop use that
+focus at both ends, with one `--via` per pinned visit in order. Skip the base item and text-only pauses.
+Use a separate route layer for each day and link it to the day, for example
+
+```
+uw route <site> --layer walk1 --mode foot --from base:start --via sights:market --via sights:gallery --to base:start
+uw set <site> plan:day1 --route walk1
+```
+
+Use the actual layer and pin ids. Repeat for the other walking days. Give the distance and walking time as
+estimates from that route, excluding visits and breaks. If routing fails, keep the day and say the walk is unverified.
+
+**Stop details.** Once the plan and any routes are visible, look for
+[stop photos and reviews](config.md#place-photos-and-reviews) by default. Start with requested venues,
+then the main sights. Do this before the final check, including for a one-day itinerary.
+
 ## Research-team handoff (big trips)
 
 When the turn was planned as a research team, workers leave `handoff/<task-slug>/<item-slug>.json` files
@@ -175,7 +198,7 @@ its day's text with its source link. A full day never ships empty. Then act on t
 days and no researched sights gets 2-3 sourced ones a full day (Phase B step 1, then `uw plan …` again); a far station: say
 where it is; a leg of about 100 km or more with a high-speed line at both ends: consider its HSR stations (`several-stops.md`
 step 2), with "no": conventional train, never mention HSR. Reword day texts with the printed facts where they add
-something, `uw validate --signal`, the preview (`several-stops.md` step 6), the reply. Without
+something. Follow **Stop details** above, then `uw validate --signal`, the preview (`several-stops.md` step 6) and the reply. Without
 `--apply` it only prints the same steps as commands.
 - Coordinates never come from a handoff (it has none): every place goes through `station`, `stay` or `add-point`.
 - Names and claims are copied, never improved: a place keeps the name its page gives ("Anping Fort"), and "by the
@@ -187,6 +210,9 @@ something, `uw validate --signal`, the preview (`several-stops.md` step 6), the 
 
 A follow-up ("make it calmer", "dig deeper for every city", "a day trip from each base", "food spots") edits the
 open site in place; then `uw validate`, SKILL.md step 9, the reply.
+- A walk already drawn with no link to its day can be linked offline. Run the exact `uw set <site> plan:day1
+  --route walk1` command from `uw validate`. Check the day's base and order before choosing among alternatives.
+  If a visit moves, update the affected routes and times too. Never link an old route that skips or reorders a visit.
 - A day's `text` sums up its items; it is never copied into an item. When you rewrite a day, rewrite or remove its
   items in the same edit, so no item contradicts the new text (`uw validate` warns about an item that repeats a
   day's text).

@@ -1,7 +1,7 @@
 // The 28 Oct drive's third map (375×812, "3 days in Lisbon"): a stay's card read "2 min walk (routed, 161 m) to Baixa ·
-// hotel in OpenStreetMap, 4★ (OSM tag)", the Map key ended "Walking times: OSRM (FOSSGIS) on OpenStreetMap", and the
+// hotel in OpenStreetMap, 4★ (OSM tag)", the Layers tab ended "Walking times: OSRM (FOSSGIS) on OpenStreetMap", and the
 // sheet's title was cut ("Where to stay and what to see each …"). The card now says "2 min walk to Baixa · 4★"
-// with how each part is known under its collapsed "How we know", the key's credits sit behind a collapsed "Sources",
+// with how each part is known under its collapsed "How we know", the map credits sit behind a collapsed "Sources",
 // and the title wraps to a second line.
 // Needs Playwright (UW_PLAYWRIGHT=/path/to/playwright, optionally UW_BROWSER_CHANNEL=chrome); skipped without it.
 // Run: UW_PLAYWRIGHT=… node --test tests/plain-provenance-browser.test.mjs
@@ -26,7 +26,7 @@ after(async () => { for (const c of closers.reverse()) { try { await c(); } catc
 
 const JARGON = /routed|OSM tag|OSRM|FOSSGIS|in OpenStreetMap/;
 
-test('a stay\'s card and the Map key read in plain words; how it is known is one tap away; the title wraps', { skip: pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)', timeout: 120000 }, async () => {
+test('a stay\'s card and the Layers tab use plain words and keep sources one tap away', { skip: pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)', timeout: 120000 }, async () => {
   const dir = path.join(tmp, 'site');
   const r = spawnSync(process.execPath, [UW, 'new', dir, '--asked', '', '--title', 'Where to stay and what to see each day', '--center', '-9.1375,38.7115', '--zoom', '15'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
@@ -79,13 +79,17 @@ test('a stay\'s card and the Map key read in plain words; how it is known is one
   assert.match(how, /Walk · 161 m along the streets, routed on OpenStreetMap \(OSRM, FOSSGIS\)/);
   assert.match(how, /Kind and stars · as mapped in OpenStreetMap, not a rating/);
 
-  // the Map key: the layers, then "Sources" collapsed; the credits are there once it is opened
-  await page.evaluate(() => { window.uw.clearSelection?.(); window.uw.ui.openSheet('layers'); window.uw.ui.snap('full'); });
+  // The Layers tab includes the credit details under Sources.
+  await page.evaluate(() => window.uw.clearSelection?.());
+  const layers = page.getByRole('tab', { name: 'Layers', exact: true });
+  assert.equal(await layers.getAttribute('data-tab'), 'layers');
+  await layers.click();
+  await page.evaluate(() => window.uw.ui.snap('full'));
   await page.waitForTimeout(400);
-  const key = await page.evaluate(() => document.querySelector('.uw-sheet').innerText);
-  assert.match(key, /Stays/);
-  assert.match(key, /Sources/);
-  assert.doesNotMatch(key, /OSRM|FOSSGIS|ODbL/);
+  const panel = await page.evaluate(() => document.querySelector('.uw-sheet').innerText);
+  assert.match(panel, /Stays/);
+  assert.match(panel, /Sources/);
+  assert.doesNotMatch(panel, /OSRM|FOSSGIS|ODbL/);
   await page.getByRole('button', { name: 'Sources' }).click();
   const credits = await page.evaluate(() => document.querySelector('.uw-sheet').innerText);
   assert.match(credits, /Walking times: OSRM \(FOSSGIS\) on OpenStreetMap/);

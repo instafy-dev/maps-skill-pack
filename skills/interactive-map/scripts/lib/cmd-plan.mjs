@@ -15,6 +15,7 @@ import { stillRunning, runningList, handoffStep } from './running.mjs';
 import { stateDirOf, stateDirsOf } from './state-dir.mjs';
 import { REPLY_WITHIN_S } from './turn-advice.mjs';
 import { notOwnPages, OWN_PAGE_WAY } from './cmd-cite.mjs';
+import { dayStops } from '../../starter/engine/day-walk.mjs';
 
 export const help = `plan <dir> --stops <layer> --start YYYY-MM-DD [--ids taipei,hualien,…,taipei] [--nights 3,2,2,3,2,2]
      [--legs trip] [--stays stays] [--sights sights[,food,daytrips]] [--per-day 3] [--title "Plan"]
@@ -287,6 +288,13 @@ export function emptyPlanDays(plan) {
 /** What a day's item for a place pinned with no page of its own read says: the Plan tab shows "Not checked · on a page
  *  of its own" (config.md, an item's "check"). */
 export const NOT_CHECKED = 'on a page of its own';
+
+/** Project an existing pin into the plan without claiming a source it lacks. */
+export function visitItem(p, layer, notOwn = false) {
+  const unchecked = !p.source_url || notOwn;
+  return { text: p.name_en || p.name, ref: { layer, id: p.id }, ...(p.source_url ? { url: p.source_url } : {}), ...(p.source && p.source_url ? { source: String(p.source).slice(0, 40) } : {}),
+    ...(p.asked === true ? { asked: true } : {}), ...(unchecked ? { check: NOT_CHECKED } : {}) };
+}
 /** An item that counts as a place to see on its day: it links the page its facts came from, it is a place the person
  *  named ("asked": true), which counts as they gave it, or a place pinned with no page of its own read, which stays on
  *  its day marked not checked, as a place the person named does: the reply says so (the base is not a place to see). A
@@ -815,12 +823,7 @@ export function buildPlan({ stops: stopsIn, nights: nightsIn, start, legs = [], 
   // a place the person named ("asked": true) counts on its day as they gave it. A place with no page of its own (none,
   // or one taken with too little time left that is not its own: `notOwn`, "<layer>:<id>") is marked not checked, so
   // the Plan tab and the reply's days say so (the Plan tab marked only the places the person named)
-  const sightItem = (f) => {
-    const p = f.properties;
-    const unchecked = !p.source_url || notOwn.has(`${f._layer}:${p.id}`);
-    return { text: p.name_en || p.name, ref: { layer: f._layer, id: p.id }, ...(p.source_url ? { url: p.source_url } : {}), ...(p.source && p.source_url ? { source: String(p.source).slice(0, 40) } : {}),
-      ...(p.asked === true ? { asked: true } : {}), ...(unchecked ? { check: NOT_CHECKED } : {}) };
-  };
+  const sightItem = (f) => visitItem(f.properties, f._layer, notOwn.has(`${f._layer}:${f.properties.id}`));
   // how the base is reached from its stop: the walk when it is known, else, for a stay farther out than a walk (a
   // hotel in town at a far station), the distance and the ride, so a far station is never silent (Taitung). A stay's
   // walk is to the place it was found near (uw stay --near: "walk_to"), which is the stop only when it was found
@@ -1341,6 +1344,12 @@ export async function run(argv, { turnLeftS = null, turnStartedMs = null } = {})
   // a day's own note (uw set <site> plan:dayN --note) is the person's: the new plan keeps it on the same day; one on a
   // day the new plan no longer has is named, never dropped quietly
   const oldDays = Array.isArray(cfg.plan?.days) ? cfg.plan.days : [];
+  // A saved route remains that day's choice only while its base and visits are unchanged.
+  const visits = (d) => JSON.stringify([d.focus, ...dayStops(d)].map((r) => [r?.layer, String(r?.id)]));
+  built.days.forEach((d, i) => {
+    const old = oldDays[i];
+    if (typeof old?.route === 'string' && !isDepartDay(d) && visits(old) === visits(d)) d.route = old.route;
+  });
   const noteOf = (d) => (typeof d?.note === 'string' && d.note.trim() ? d.note : null);
   const keptNotes = [];
   built.days.forEach((d, i) => { if (noteOf(oldDays[i])) { d.note = noteOf(oldDays[i]); keptNotes.push(i + 1); } });

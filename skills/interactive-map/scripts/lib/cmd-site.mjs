@@ -109,7 +109,7 @@ export function boundsFor(center, zoom) {
  *  shell reads inside double quotes; a path with other than plain path characters too. Pure; exported for the tests. */
 export function cardCommand(title, site = '.') {
   const q = (s) => (/^[^"$`\\!]*$/.test(s) ? `"${s}"` : `'${s.replace(/'/g, `'\\''`)}'`);
-  const open = `instafy preview open --title ${q(String(title ?? ''))} --serve-cmd "uw host . --port {port}" --start --json`;
+  const open = `instafy preview open --title ${q(String(title ?? ''))} --serve-cmd "uw host . --port {port}" --shared-location --start --json`;
   const dir = String(site ?? '.') || '.';
   if (dir === '.') return open;
   const word = /^[\w@%+=:,./-]+$/.test(dir) ? dir : `'${dir.replace(/'/g, `'\\''`)}'`;
@@ -195,18 +195,20 @@ export async function newSite(argv) {
       : null,
     trip.length
       ? `Then: a trip (${describeItems(trip)}): follow reference/itinerary.md ("One base" for days in one place), not SKILL.md steps 4-8; uw validate fails until the plan has its days.`
-      : `Then (SKILL.md procedure step 4): uw add-point ${rel} --layer <options> --query "<name, city>" --near <lng,lat from geocode> --id <slug>, once per option. A trip (days or nights somewhere): reference/itinerary.md instead. `
+      : `Then (SKILL.md procedure step 4): uw add-point ${rel} --layer <options> --query "<name, city>" --near <lng,lat from geocode> --id <slug>, once per option. A trip (days or nights somewhere): reference/itinerary.md instead. Hikes: use uw hikes and reference/hikes.md instead. `
         // the options are what the person or a page names: a map of hotels "in" an area once pinned four the turn knew,
         // two of them other hotels than it named
         + `Each option is one the person or a page you read names, never one from memory; places to stay when none is named: uw stay ${rel} --near <lng,lat> --near-label "<the area>" --layer <options>.`,
     // the places the person named come first, each in a command of its own: a pin joined to a refused page with && never ran.
     // Only places by their own names: a list that held the map's own city failed its check, and the turn pinned the city
     // as a sight to pass it; nothing but this command makes the list, so a wrong one is made again at once
-    named.length ? `The places the person named (kept; uw validate fails while one is neither pinned nor listed as not found yet): ${named.map((a) => a.name).join(', ')}. Pin each first, each in a command of its own (never after && behind uw cite: a refused page skips it), with "asked":true in its props. `
+    named.length ? `The places the person named (kept; uw validate fails while one is neither pinned nor listed as not found yet): ${named.map((a) => a.name).join(', ')}. For one city with day groups use uw itinerary --help. Otherwise: Pin each first, each in a command of its own (never after && behind uw cite: a refused page skips it), with "asked":true in its props. `
       + `Each is a place to see or stay at by its own name, never the ${trip.length ? 'trip' : 'page'}'s own city, an area the message names or a kind ("the cathedral"): if one is, run this uw new again at once with --asked without it (a map with nothing on it yet is made again).` : null,
+    trip.length && named.length ? 'Run uw plan with --sights as soon as the requested visits are pinned, before checking their pages and drawing routes. Open viewers get the first plan automatically. Keep working after a partial draft, then validate and check the card.' : null,
     // a page of places asked for as good ones: what made them so, from a page, or said that nothing judged them (a page of
     // "good" hotels with search on searched nothing, and its pins were the nearest)
     trip.length ? null : 'Asked for good ones (best, quiet …)? With web search on, search once for what makes them so and cite it on each pick ("why", "source_url"); else the reply says nothing judged them good.',
+    'If an older Instafy CLI reports --shared-location as unknown, retry the card command without that flag only.',
   ].filter(Boolean);
   // --json keeps the next steps: a turn that made its trip's site with --json never saw the pointer to the trip guide
   const dropLine = droppedStopsLine(droppedStops);

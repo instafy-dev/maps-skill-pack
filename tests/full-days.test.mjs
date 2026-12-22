@@ -491,7 +491,9 @@ test('the trip guide asks for 2-3 sourced places a full day, not a city, says wh
   assert.match(md, / 1\. \*\*Sights with sources, 2-3 a full day\.\*\* /);
   assert.match(md, /`uw validate` fails while a full day has fewer than two sourced places \(one: in the turn that planned the days, while its clock shows more than ~3 min left; a later turn keeps the days the person changed\)/);
   assert.match(md, /One place a day only when the person asked for it: `uw plan … --per-day 1`\./);
-  assert.match(md, /Every full day gets its places before the plan: `uw plan` refuses one with fewer than two\./);
+  assert.match(md, /For named visits, run step 5 after step 3, before research or routes/);
+  assert.match(md, /Every full day needs two places for the final plan/);
+  assert.doesNotMatch(md, /instafy bind command .*reload/);
   assert.match(md, /build the plan with `--sights`: `uw plan` refuses fewer than two a day while there is time, and `uw validate` fails while a full day has fewer than two sourced places/);
   // a later turn's move or drop stays: no re-plan for a move (it groups the days by area again), and a place the
   // person asks to drop leaves the map (else validate finds it on no day and its fix plans it back); never a place

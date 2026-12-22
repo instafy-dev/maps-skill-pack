@@ -2,6 +2,10 @@
 // (ENGINE-SPEC-v0.2 §1, §2, §4). Kit-owned file: sites should not edit it.
 // Pure logic: no DOM, no MapLibre. engine.js feeds it features and records and renders what it returns.
 import { LETTERS, LETTER_COLORS, BASIS, normBasis, fmtMetric, humanize, clamp, capFirst, word, noiseWord } from './util.js';
+import { caveatText, guessMetric, shortName } from './metrics.mjs';
+
+// Existing consumers can still import the shared helpers from this module.
+export { BASIS_TAG, guessMetric, mentionLayer, shortName } from './metrics.mjs';
 
 export const DEFAULT_BUDGET = { option: 5, support: 10, context: 80 };
 export const KINDS = ['choose-one', 'find-area', 'plan-route', 'find-place', 'explore'];
@@ -16,36 +20,7 @@ const SPLITS = [
   { door: ['noise_night_db', 'calm_night'], area: ['calm_night_area', 'quiet_night_blocks', 'noise_night_db_area'], most: 'quietest', least: 'noisiest', more: 'quiet', less: 'noisy' },
   { door: ['lively_night'], area: ['lively_night_area', 'lively_night_blocks'], most: 'liveliest', least: 'quietest', more: 'lively', less: 'quiet' },
 ];
-/** short basis tags for verdict facts; estimates say "est." in words, the rest a glyph with a title */
-/** the word a verdict line adds for a fact's basis: only where it changes the meaning (no glyphs, no basis jargon) */
-export const BASIS_TAG = { estimated: 'Estimate', brand: "maker's claim" };
 
-/** Defaults for metric keys the scripts write (enrich / feel / areas / adapters), so labels, units and basis work
- *  without metrics.json. metrics.json, compare.metrics and the criterion's own keys override these. */
-export function guessMetric(k) {
-  if (/^nearest_.+_m$/.test(k)) return { unit: 'm', better: 'lower', basis: 'measured', scale: 'straight line' };
-  if (/noise.*_db(_area)?$/.test(k)) return { unit: 'dB', better: 'lower', basis: 'estimated' };
-  if (/^(calm_day|calm_night|green|amenities|green_frac)(_area)?$/.test(k)) return { format: 'pct', better: 'higher', basis: 'estimated' };
-  if (/^(lively_day|lively_night)(_area)?$/.test(k)) return { format: 'pct', better: null, basis: 'estimated' };
-  if (/_blocks$/.test(k)) return { unit: 'blocks', better: 'higher', basis: 'estimated' };
-  if (/^(walk|ride)_min_/.test(k) || /_walk_min$/.test(k)) return { unit: 'min', better: 'lower', basis: 'routed' };
-  if (/^(walk|ride)_km_/.test(k)) return { unit: 'km', better: 'lower', basis: 'routed' };
-  if (/_\d+min$|_\d+m$|^n_/.test(k)) return { better: 'higher', basis: 'counted', count: true };
-  if (/^tw_price_(min|max)$/.test(k)) return { unit: 'NT$', better: 'lower', basis: 'filed' };
-  if (/^tw_rooms$/.test(k)) return { basis: 'registry' };
-  if (/(^|_)(duration_min|distance_km|price)$/.test(k)) return { better: 'lower', ...(/_km$/.test(k) ? { unit: 'km', basis: 'routed' } : /_min$/.test(k) ? { unit: 'min', basis: 'routed' } : {}) };
-  return {};
-}
-/** The layer a metric key is "about" (§3.5 mention patterns). */
-export function mentionLayer(key, meta) {
-  if (meta?.layer) return meta.layer;
-  let m;
-  if ((m = /^nearest_(.+)_m$/.exec(key))) return m[1];
-  if ((m = /^(?:walk|ride)_(?:min|km)_(.+)$/.exec(key))) return m[1];
-  if ((m = /^(.+)_\d+min$/.exec(key))) return m[1];
-  if ((m = /^(.+)_\d+m$/.exec(key))) return m[1];
-  return null;
-}
 /** Default anchors by unit / format (§1.4 table). */
 function anchors(meta) {
   const lowerBetter = meta.better === 'lower';
@@ -55,20 +30,6 @@ function anchors(meta) {
   if (meta.unit === 'dB') return { good: 55, bad: 70, threshold: 3 };
   if (meta.count || meta.unit === 'blocks') { const cap = meta.cap ?? 20; return { cap, good: cap, bad: 0, threshold: 3 }; }
   return {};
-}
-
-/** "Lore Hotel" → "Lore", "The Via Hotel Loft" → "Via Loft" (feature `short` wins). */
-export function shortName(p) {
-  if (typeof p.short === 'string' && p.short) return p.short;
-  const en = typeof p.name_en === 'string' ? p.name_en.trim() : '';
-  if (en) {
-    let w = en.split(/\s+/);
-    const drop = /^(hotel|the|taipei|inn)$/i;
-    const kept = w.filter((x) => !drop.test(x));
-    if (kept.length) w = kept;
-    return w.slice(0, 2).join(' ');
-  }
-  return String(p.name || p.id || '');
 }
 
 export class Question {
@@ -328,12 +289,7 @@ export class Question {
   fact(key, text, extra = {}) { return { key, text, basis: this.basisOf(key), ...extra }; }
   static factText(f) { return f.text + (f.basis === 'estimated' ? ' (estimate)' : ''); }
   lineText(short, facts, caveats = []) { return [short, ...facts.map((f) => Question.factText(f)), Question.caveatText(caveats)].filter(Boolean).join(' · '); }
-  /** one plain caveat for a line: "MRT data partial", "MRT, Cafés data partial" (words, no warning glyph) */
-  static caveatText(caveats = []) {
-    if (!caveats.length) return '';
-    const heads = caveats.map((c) => String(c).replace(/ data partial$/, ''));
-    return caveats.every((c) => / data partial$/.test(c)) ? `${heads.join(', ')} data partial` : caveats.join(' · ');
-  }
+  static caveatText(caveats = []) { return caveatText(caveats); }
 
   // ----- verdict (§2.2) -----
   /** a one-line heading above the lines when the kind needs one ("Top 5 of 445 cafés", the route summary) */

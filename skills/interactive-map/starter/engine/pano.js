@@ -61,6 +61,7 @@ export function createPano(host, o = {}) {
   const clampView = () => { st.hfov = Math.max(35, Math.min(110, st.hfov)); st.pitch = Math.max(-rad(80), Math.min(rad(80), st.pitch)); };
 
   const img = new Image();
+  img.referrerPolicy = 'no-referrer';
   img.crossOrigin = 'anonymous';
   img.decoding = 'async';
   img.onload = () => {

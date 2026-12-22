@@ -31,9 +31,10 @@ test('SKILL.md uses the managed command only when the runtime advertises it', ()
   assert.doesNotMatch(description, /node \.agents/);
 });
 
-test('the documented import command creates and upgrades a map even with another uw on PATH', (t) => {
+test('a full import creates, upgrades and validates a map in a CommonJS space with another uw on PATH', (t) => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'map space '));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(cwd, 'package.json'), '{"type":"commonjs"}');
   const skill = path.join(cwd, '.agents/skills/interactive-map');
   fs.cpSync(SKILL, skill, { recursive: true });
   const md = fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8');
@@ -50,8 +51,9 @@ test('the documented import command creates and upgrades a map even with another
   assert.ok(next[1].includes(`node ${entry}`));
   const dir = path.join(cwd, site);
   const custom = path.join(dir, 'custom.js');
-  fs.writeFileSync(custom, '// custom map behavior\n');
-  const modules = ['resume.js', 'selection.js'];
+  const behavior = 'export default function waterfront(uw) { uw.setTime(11); }\n';
+  fs.writeFileSync(custom, behavior);
+  const modules = ['activities.mjs', 'resume.js', 'selection.js'];
   for (const file of modules) fs.unlinkSync(path.join(dir, 'engine', file));
   const preview = run('upgrade', '--dry-run');
   assert.deepEqual(preview.added.sort(), modules);
@@ -60,5 +62,6 @@ test('the documented import command creates and upgrades a map even with another
   for (const file of modules) {
     assert.deepEqual(fs.readFileSync(path.join(dir, 'engine', file)), fs.readFileSync(path.join(skill, 'starter/engine', file)));
   }
-  assert.equal(fs.readFileSync(custom, 'utf8'), '// custom map behavior\n');
+  assert.equal(fs.readFileSync(custom, 'utf8'), behavior);
+  assert.equal(run('validate').ok, true);
 });

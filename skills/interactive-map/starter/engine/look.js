@@ -220,6 +220,11 @@ export class Look {
         if (base == null) { if (!DEFAULTS[prop]) continue; base = DEFAULTS[prop]; }
         this.entries.push({ id: l.id, prop, base, target: parseColor(t[0]), k: t[1], water: /^water/.test(l.id), fillish: l.type !== 'symbol' && l.type !== 'line' });
       }
+      // The pedestrian sprite is light even at night. Keep it visible without drowning out a route.
+      if (l.type === 'fill' && l.paint?.['fill-pattern'] === 'pedestrian_polygon' &&
+          !this.owned.has(l.id + '|fill-opacity') && !this.owned.has(l.id + '|fill-pattern')) {
+        this.entries.push({ id: l.id, prop: 'fill-opacity', base: map.getPaintProperty(l.id, 'fill-opacity') ?? 1, numeric: true, dim: 0.82 });
+      }
       if (l.type === 'symbol' && map.getLayoutProperty(l.id, 'icon-image')) {
         this.entries.push({ id: l.id, prop: 'icon-opacity', base: map.getPaintProperty(l.id, 'icon-opacity') ?? 1, numeric: true });
       }
@@ -245,7 +250,7 @@ export class Look {
       let v;
       if (e.numeric) {
         if (e.raster) v = 1 - 0.65 * dark;
-        else v = typeof e.base === 'number' ? e.base * (1 - 0.3 * dark) : e.base;
+        else v = typeof e.base === 'number' ? e.base * (1 - (e.dim ?? 0.3) * dark) : e.base;
       } else {
         const isText = e.prop === 'text-color' || e.prop === 'text-halo-color';
         // labels flip decisively around mid-dusk so they never go grey-on-grey
@@ -307,14 +312,17 @@ export const HOST_LIGHT_MAX = 0;
 export const HOST_DARK_MIN = 0.85;
 
 // ---------- terrain / 3D ----------
-const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+export const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+export const DEM_ATTRIBUTION = 'Terrain: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen/AWS Terrain Tiles</a>';
 export function ensureTerrainSources(map, beforeId, { visible = false } = {}) {
   if (map.getSource('uw--dem')) return;
   const src = { type: 'raster-dem', tiles: [DEM], encoding: 'terrarium', tileSize: 256, maxzoom: 15,
-    attribution: 'Terrain: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen/AWS Terrain Tiles</a>' };
+    attribution: DEM_ATTRIBUTION };
   // terrain mesh uses DEM z<=14 (matches the vector tiles' maxzoom; avoids MapLibre's overscale warning), hillshade the full z15
   map.addSource('uw--dem', { ...src, maxzoom: 14 });
-  map.addSource('uw--dem-hs', { ...src, attribution: undefined });
+  // Use a 512 CSS pixel footprint for the soft shadow, keeping the 3D mesh
+  // at full resolution. In 2D this selects round(map zoom), also used by contours.
+  map.addSource('uw--dem-hs', { ...src, tileSize: 512 });
   map.addLayer({ id: 'uw--hillshade', type: 'hillshade', source: 'uw--dem-hs', layout: { visibility: visible ? 'visible' : 'none' },
     paint: { 'hillshade-exaggeration': visible ? 0.42 : 0.35, 'hillshade-shadow-color': 'rgba(40,40,60,0.45)', 'hillshade-highlight-color': 'rgba(255,255,255,0.25)' } }, beforeId);
 }

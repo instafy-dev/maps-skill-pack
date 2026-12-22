@@ -21,18 +21,22 @@ const COMMANDS = {
   'add-point':['cmd-geocode.mjs', 'addPoint', 'Geocode a name and add/replace it as a point in a layer'],
   places:     ['cmd-places.mjs', 'run',    'OpenStreetMap places by kind (cafe, gym, mrt_station…) or tag → points'],
   lines:      ['cmd-lines.mjs', 'run',     'Transit/rail/ferry/cycleway lines with OSM colours → lines'],
-  route:      ['cmd-routing.mjs', 'route', 'Walking/cycling/driving route between points (OSRM) → route line'],
+  route:      ['cmd-routing.mjs', 'route', 'Walking/running/cycling/driving route between points (OSRM) → route line'],
   isochrone:  ['cmd-routing.mjs', 'isochrone', 'Reachable area in N minutes (Valhalla) → areas linked to points'],
   legs:       ['cmd-routing.mjs', 'legs',  'Ordered trip legs between stops (arcs, or real track with --follow <lines layer>)'],
   station:    ['cmd-stay.mjs', 'station',  "A city's main railway station as a point (OSM railway=station only; --nights for trips)"],
   handoff:    ['cmd-handoff.mjs', 'run',   "Read a research team's handoff files (instafy.research@1) → the trip steps, facts, unverified list"],
   cite:       ['cmd-cite.mjs', 'run',      'Fetch one public page as a fact source (robots.txt, link-only sites refused, bot checks stop) → url, title, retrieved_at, lines'],
   transit:    ['cmd-transit.mjs', 'run',   'Scheduled train/bus connections between two stops from a MOTIS planner (if configured) → ride time with source'],
+  outdoor:    ['cmd-outdoor.mjs', 'run', 'Add marked walking and cycling networks and outdoor places to a local trip'],
+  hikes:      ['cmd-hikes.mjs', 'run', 'Find named hiking trails or compare sourced GPX hikes with elevation profiles'],
+  itinerary:  ['cmd-itinerary.mjs', 'run', 'Look up named visits for each day in one city and create a first plan'],
   plan:       ['cmd-plan.mjs', 'run',      'Day-by-day plan of a trip from stops + nights + start date (legs, stays, sights as items)'],
   stay:       ['cmd-stay.mjs', 'stay',     'Lodging near a station/place ranked by walking time, with a reason each (Taiwan register / OSM)'],
   air:        ['cmd-air.mjs', 'run',       'Air quality, past 7 + next 3 days, by hour (Open-Meteo) → data/air.json'],
   feel:       ['cmd-feel.mjs', 'run',      'Calm/lively/green/amenities grid estimated from OpenStreetMap → data/feel.geojson'],
   enrich:     ['cmd-enrich.mjs', 'run',    'Add metrics to features: counts nearby, nearest distance, feel scores'],
+  gallery:    ['cmd-gallery.mjs', 'run',   'Find credited photo candidates for a public place on Wikimedia Commons'],
   wiki:       ['cmd-wiki.mjs', 'run',      'Wikipedia articles near a point → points with short extracts'],
   areas:      ['cmd-areas.mjs', 'run',     'Named areas with verdicts ("Quiet at night") from the feel grid → data/areas.geojson'],
   doorstep:   ['cmd-doorstep.mjs', 'run',  'Street at the door: class, main-road distance, Street View viewpoint + heading'],
@@ -57,10 +61,10 @@ const OWN_DETACH = new Set(['host', 'serve']);
 // (places, enrich, add-point, stay) are short so the first useful map is quick; slow enrichments (feel, areas…) get
 // longer. `stay` answers within its 30 s with what it found (a command an agent waits on must end while it still waits).
 // Past the limit the command is SKIPPED: exit 4, one "skipped: …" line, files and config left valid.
-export const NET_TIMEOUT_S = { geocode: 45, handoff: 90, 'add-point': 90, places: 45, enrich: 30, lines: 60, route: 30, legs: 45, isochrone: 45, station: 45, stay: 30, cite: 30, transit: 30,
-  air: 30, feel: 90, areas: 45, doorstep: 30, photos: 60, wiki: 30, adapter: 120 };
+export const NET_TIMEOUT_S = { geocode: 45, hikes: 25, outdoor: 35, itinerary: 90, handoff: 90, 'add-point': 90, places: 45, enrich: 30, lines: 60, route: 30, legs: 45, isochrone: 45, station: 45, stay: 30, cite: 30, transit: 30,
+  air: 30, feel: 90, areas: 45, doorstep: 30, photos: 60, gallery: 15, wiki: 30, adapter: 120 };
 // slow, optional layers: skipped at once when the turn budget is used up (Phase A commands still get a short try)
-const OPTIONAL = new Set(['lines', 'route', 'legs', 'isochrone', 'air', 'feel', 'areas', 'doorstep', 'photos', 'wiki', 'adapter']);
+const OPTIONAL = new Set(['lines', 'route', 'legs', 'isochrone', 'air', 'feel', 'areas', 'doorstep', 'photos', 'gallery', 'wiki', 'adapter']);
 // Turn budget: hosted agents have a hard per-turn limit. When the host says when the turn started and when it ends
 // (INSTAFY_TURN_STARTED_AT / INSTAFY_TURN_DEADLINE, ISO times), those are used, minus a reply margin. Otherwise a
 // "turn" starts at the first uw command on a site after ≥ UW_TURN_GAP s (default 150) of no uw commands, and network
@@ -222,6 +226,9 @@ async function main() {
     return;
   }
   const siteDir = siteDirOf(rest);
+  // Run the command's project-boundary check before the clock or running marker
+  // can create local state in a rejected folder.
+  if (siteDir) mod.checkSite?.(siteDir);
   const clock = turnClock(siteDir);
   ctx.clock = clock; ctx.startedMs = Date.now();
   if (cmd in NET_TIMEOUT_S) {
@@ -310,7 +317,7 @@ async function planGaps(dir) {
   if (!dir) return null;
   try {
     const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'map.config.json'), 'utf8'));
-    if (!cfg.plan) return null;
+    if (!cfg.plan || cfg.plan.kind === 'hikes' || cfg.plan.kind === 'routes') return null;
     const { emptyPlanDays } = await import('./lib/cmd-plan.mjs');
     return emptyPlanDays(cfg.plan);
   } catch { return null; }

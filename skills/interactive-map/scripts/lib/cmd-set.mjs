@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, makeOut, readJSON, writeJSON, writeGeoJSON, propsArg, UsageError, UserError } from './util.mjs';
 import { openSite, readSiteJSON, loadLayer, layerPath, withSiteLock, placeIndex, checkLayerId, configLayer } from './site.mjs';
+import { dayWalks } from '../../starter/engine/day-walk.mjs';
 import { unnamedSource, unnamedSourceLine, lateSourceLine, sourceStamp, sourceNotRead, sourceNotReadRefusal, readPage, readSource, readSourceLine, OWN_PAGE_WAY, siteOf, whereSource, LISTING_LAYER } from './cmd-cite.mjs';
 import { cacheOff } from './net.mjs';
 import { isAreaPin } from './stays.mjs';
@@ -15,6 +16,7 @@ import { clearMissing, pinOfFeature } from './missing.mjs';
 
 export const help = `set <dir> <layer>:<id> [--note "…"] [--name "…"] [--emoji 🏨] [--props '{"price":120}' | --props-file <file|->] [--unset key1,key2] [--remove] [--json]
 set <dir> plan:day<N> --note "…" | --unset note [--json]
+set <dir> plan:day<N> --route <layer> [--json]
   For a map selection, pass --picked <configBlobOid>:<layerBlobOid> from mapSelection with the exact layer and
   feature IDs. This targets a declared feature and checks both files again under the write lock. For inline data
   both IDs are the config blob. On mismatch ask for a fresh tap. Never retry without the check.
@@ -30,6 +32,8 @@ set <dir> plan:day<N> --note "…" | --unset note [--json]
   shown under the day's text in the Plan tab, above its places (a map made before day notes keeps it but does not
   show it: said); --note "" or --unset note takes it off. A place's or a stop's note shows on its own card, never in a
   day. uw plan, run again, keeps each day's note.
+  --route links a route to its day without a lookup. Use one foot, run or bike loop from the day's focus back
+  to it, with --via for each place in order. An existing link is never replaced.
   Geometry and "id" cannot be changed here (re-run add-point for a different place).
   A new source_url that \`uw cite\` did not read in the last hours is read first, as uw cite reads a page (robots.txt,
   link-only sites, bot checks; kept for uw validate). One that cannot be read (HTTP 404, refused, no answer in time) is
@@ -51,7 +55,7 @@ set <dir> plan:day<N> --note "…" | --unset note [--json]
 
 /** `turn`: the turn's clock, as uw.mjs gives it to validate ({ turnLeftS, turnStartedMs }). */
 export async function run(argv, turn = {}) {
-  const args = parseArgs(argv, { note: 'string', name: 'string', emoji: 'string', props: 'string', 'props-file': 'string', unset: 'string', remove: 'bool', picked: 'multi', as: 'multi' },
+  const args = parseArgs(argv, { note: 'string', route: 'string', name: 'string', emoji: 'string', props: 'string', 'props-file': 'string', unset: 'string', remove: 'bool', picked: 'multi', as: 'multi' },
     { positionals: [2, 2], command: 'set' });
   if (args.help) return console.log(help);
   const out = makeOut(args);
@@ -73,8 +77,9 @@ export async function run(argv, turn = {}) {
   const pick = { configBlobOid, layerBlobOid };
   if (!configBlobOid && as !== 'feature' && layer === 'plan' &&
       (DAY_REF.test(id) || (!configLayer(site, layer) && !loadLayer(site, layer, { required: false })))) {
-    return setDayNote(args, out, site, id);
+    return setDay(args, out, site, id);
   }
+  if (args.route !== undefined) throw new UsageError('--route is for a day: uw set <site> plan:day1 --route <layer>');
   // a new source_url no uw cite read is read here first, as uw cite would read it (cmd-cite.mjs readSource), then
   // judged as a page uw cite read: a round trip a place ("cite it first", cite, set again) is gone. Outside the site's
   // write lock: nothing waits on the network inside it
@@ -161,7 +166,7 @@ export async function run(argv, turn = {}) {
     if (inline || updateAsked) writeJSON(site.cfgPath, site.config, { pretty: true });
     // the place's items in the days link the page it cites (uw plan copied it there): a new page goes to them too, and
     // so does a mark the person named it ("asked"), which counts it for its day
-    const dayItems = !args.remove && changed.some((k) => /^-?(source(_url)?|asked)$/.test(k)) ? withDayItems(site, layer, id, before, f.properties, { late: !!late }) : 0;
+    const dayItems = !args.remove && changed.some((k) => /^-?(source(_url)?|asked|name|name_en)$/.test(k)) ? withDayItems(site, layer, id, before, f.properties, { late: !!late }) : 0;
     if (twin) withDayItems(site, layer, twin.id, twin.before, twin.f.properties);
     // a place named here by a name it was listed under as "not found yet" (its English name, the name the person gave
     // it) takes that entry off, as uw add-point's pin of it does: never "Not found yet" beside its own pin
@@ -255,14 +260,16 @@ const DAY_NOTE_MAX = 120;
  *  tab shows under the day's text and above its places, as Instafy's timeline page shows a day's note. A day is not a
  *  feature: "Add a note to day 1: book the Alcázar tickets ahead." went on the city's stop (a 5 Nov 2026 run), whose
  *  card showed it while day 1 did not, and the reply said "as a day 1 note". --note "" or --unset note takes it off. */
-function setDayNote(args, out, site, ref) {
+function setDay(args, out, site, ref) {
   const n = DAY_REF.exec(ref)?.[1];
   if (!n) throw new UsageError(`"plan:${ref}" names no day: plan:day1 is the plan's first day, plan:day2 the second`);
   const other = ['name', 'emoji', 'props', 'props-file'].filter((k) => args[k] !== undefined).concat(args.remove ? ['remove'] : []);
   if (other.length) throw new UsageError(`a day takes --note "…" or --unset note; ${other.map((k) => `--${k}`).join(', ')} ${other.length === 1 ? 'is' : 'are'} for a place: uw set ${args._[0]} <layer>:<id> …`);
   const unset = (args.unset || '').split(',').map((x) => x.trim()).filter(Boolean);
   if (unset.some((k) => k !== 'note')) throw new UsageError('a day can only take its note off: --unset note');
-  if (args.note === undefined && !unset.length) throw new UsageError(`say what the day's note is: uw set ${args._[0]} plan:day${n} --note "<the note>"`);
+  const route = args.route === undefined ? null : checkLayerId(args.route);
+  if (route && (args.note !== undefined || unset.length)) throw new UsageError('set the route and the note in separate commands');
+  if (!route && args.note === undefined && !unset.length) throw new UsageError(`say what the day's note is: uw set ${args._[0]} plan:day${n} --note "<the note>"`);
   const note = args.note === undefined ? '' : String(args.note).replace(/\s+/g, ' ').trim();
   if (note.length > DAY_NOTE_MAX) throw new UsageError(`--note is ${note.length} characters: a day's note is one line under its text (≤ ${DAY_NOTE_MAX}); put the rest in the reply`);
   // map.config.json is read, changed and written under the site's write lock (another uw command may write it too)
@@ -282,14 +289,28 @@ function setDayNote(args, out, site, ref) {
       throw new UserError(`no day ${n}: the plan has ${days.length} day${days.length === 1 ? '' : 's'} (${list}${days.length > 6 ? '; …' : ''})`);
     }
     const d = days[i] && typeof days[i] === 'object' ? days[i] : (days[i] = {});
-    const before = typeof d.note === 'string' ? d.note : '';
-    if (before === note) return { day: d, changed: false };
-    if (note) d.note = note; else delete d.note;
+    if (route) {
+      if (d.route !== undefined && d.route !== route) throw new UserError(`day ${n} already has a route ("${d.route}"). Its link is unchanged.`);
+      if (days.some((x, j) => j !== i && x?.route === route)) throw new UserError(`route "${route}" is already linked to another day`);
+      checkDayWalk({ ...site, config: cfg }, d, n, route);
+      if (d.route === route) return { day: d, changed: false };
+      d.route = route;
+    } else {
+      const before = typeof d.note === 'string' ? d.note : '';
+      if (before === note) return { day: d, changed: false };
+      if (note) d.note = note; else delete d.note;
+    }
     writeJSON(site.cfgPath, cfg, { pretty: true });
     site.config = cfg;
     return { day: d, changed: true };
   });
   const title = String(day.title || `day ${n}`);
+  if (route) {
+    out.result({ ok: true, day: Number(n), title, route, changed: changed ? ['route'] : [] }, [
+      `Day ${n} (${title}) ${changed ? 'now uses' : 'already uses'} route "${route}".`,
+    ]);
+    return 0;
+  }
   // a map whose page came from a pack before day notes (its own engine/) does not show one: said, so the reply never
   // says the map shows a note nobody can see
   const shown = dayNotesShown(site);
@@ -300,6 +321,25 @@ function setDayNote(args, out, site, ref) {
           : `Day ${n} (${title}) has its note: "${note}", but this map's page was made before day notes and does not show it: the reply says it is saved with day ${n}, not that the map shows it.`,
   ]);
   return 0;
+}
+
+// The command chooses a day and a route, even when two routes visit the same places.
+// Still check the whole loop, including ids shared by different layers.
+function checkDayWalk(site, day, n, route) {
+  const defs = Array.isArray(site.config.layers) ? site.config.layers : [];
+  const layers = defs.filter((l) => l?.type === 'points' || (l?.type === 'route' && l.id === route));
+  if (!layers.some((l) => l.type === 'route')) throw new UserError(`no route layer "${route}" on this map`);
+  const root = fs.realpathSync(site.dir) + path.sep;
+  const matches = dayWalks([{ ...day, route: undefined }], layers, (id) => {
+    const data = layers.find((l) => l.id === id).data;
+    if (typeof data !== 'string') return data?.features;
+    if (/^(?:https?:)?\/\//i.test(data)) return null;
+    const file = layerPath(site, id);
+    if (!fs.existsSync(file)) throw new UserError(`layer "${id}" has no data file`);
+    if (!fs.realpathSync(file).startsWith(root)) throw new UserError(`layer "${id}" points outside the site`);
+    return loadLayer(site, id).features;
+  });
+  if (matches.get(0) !== route) throw new UserError(`"${route}" does not match day ${n}. Use one foot, run or bike loop from its focus back to it, with --via for every place in order and unique point ids.`);
 }
 
 /** Does the site's own page draw a day's note (its engine/ui.js, copied from the pack when the map was made)? */
@@ -402,6 +442,7 @@ export function withDayItems(site, layer, id, before, after, { late = false } = 
   const was = typeof before.source_url === 'string' && before.source_url ? before.source_url : null;
   const url = after.source_url || null;
   const source = url && after.source ? String(after.source).slice(0, 40) : null;
+  const oldName = before.name_en || before.name, newName = after.name_en || after.name;
   const pageChanged = (was ?? null) !== url || (before.source ?? null) !== (after.source ?? null);
   const asked = after.asked === true;
   const askedChanged = (before.asked === true) !== asked;
@@ -409,6 +450,8 @@ export function withDayItems(site, layer, id, before, after, { late = false } = 
   for (const d of days) for (const it of Array.isArray(d?.items) ? d.items : []) {
     if (!it || typeof it !== 'object' || it.ref?.layer !== layer || featureId(it.ref.id) !== id) continue;
     const was0 = JSON.stringify(it);
+    // A replacement may reuse an id. Only rewrite the generated label, never a custom description.
+    if (oldName && newName && oldName !== newName && it.text === oldName) it.text = newName;
     if (pageChanged && (was ? it.url === was : it.url === undefined)) {
       if (url) it.url = url; else delete it.url;
       if (source) it.source = source; else delete it.source;

@@ -8,7 +8,7 @@
 //   'uw:intent' (detail = msg) and 'uw:event' ({ type: 'intent', payload: msg }).
 // Payloads carry plain JSON only (layer, id, name, and [lng,lat] for pins). Safe no-op outside a frame.
 // For a host's chrome (Instafy Studio) the useful v1 events are: select {layer,
-// id, ref, name}, clear, lens {id}, ask {layer, id, ref, name} ("Ask in chat" on a card), done {id, name, ref,
+// id, ref, name}, clear, lens {id}, draft {id, text} (only to the layout origin, never an automatic send), done {id, name, ref,
 // summary, count, error?} (a job ended; error {code, message} when it failed),
 // hotkey {key: "Mod+\\" | "F6", shift} (keys typed in the frame never reach the host), layout-ack {insets, title,
 // locate, supports} (host.js) and page {path, title, canGoBack, canGoForward} (nav.js: the map's own history; the host

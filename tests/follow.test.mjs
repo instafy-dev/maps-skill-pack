@@ -235,13 +235,13 @@ test('host.js: present / apply-view / apply-tap get the layout\'s frame and orig
   // the same messages on the host's MessagePort or uw.ingest reach the engine through bind.js; from the parent frame
   // they are host.js's alone
   const { Bind } = await mod('bind.js');
-  const seen = [];
-  const bind = new Bind({ hostFollow: (d) => seen.push(d.type), command: () => {} });
+  got.length = 0;
+  const bind = new Bind({ hostMessage: d => L.accept(d) });
   bind.handle(PRESENT, 'port');
   bind.handle({ source: 'instafy-host', v: 1, type: 'apply-view', payload: VIEW }, 'api');
   bind.handle(PRESENT, 'parent');
   bind.handle(PRESENT, 'sse');
-  assert.deepEqual(seen, ['present', 'apply-view']);
+  assert.deepEqual(got, [['present', null], ['apply-view', null]]);
 });
 
 test('engine wiring: views only via the follow link, to the host\'s origin; Locate sets cam:null until a move; no tap on the "me" dot', () => {
@@ -249,11 +249,12 @@ test('engine wiring: views only via the follow link, to the host\'s origin; Loca
   assert.match(src, /send: \(msg, origin\) => bridgePost\(msg, origin \|\| hostLink\.origin \|\| '\*'\)/);
   assert.match(src, /onFollow: hostFollow,/);
   assert.match(src, /function hostFollow\(d, origin\) \{[^}]*resume\.block\(\);\s*return follow\.handle\(d, origin\);/);
-  assert.match(src, /E\.hostFollow = \(d\) => hostFollow\(d, null\)/);
-  assert.match(src, /if \(!\(E\.camOnMe && !o\.location\)\)/);
+  assert.match(src, /E\.hostMessage = \(d\) => hostLink\.accept\(d\)/);
+  assert.match(src, /if \(!privateCamera\(o\.location\)\)/);
+  assert.match(src, /return privateGroupCamera \|\| \(!shareMine && \(tracking \|\| E\.camOnMe\)\)/);
   const me = src.slice(src.indexOf('function showMe('), src.indexOf('function buildFabs('));
-  assert.match(me, /E\.camOnMe = true;\s*E\.map\.flyTo\([^;]*\{ uwMe: true \}\)/);
-  assert.match(src, /map\.on\('movestart', \(e\) => \{ if \(!e\.uwMe\) E\.camOnMe = false; \}\)/);
+  assert.match(me, /E\.camOnMe = true;[\s\S]{0,100}E\.map\.flyTo\([^;]*\{ uwMe: true \}\)/);
+  assert.match(src, /map\.on\('dragend', \(\) => \{ if \(!tracking\) E\.camOnMe = false; \}\)/);
   assert.match(src, /if \(!follow\.share\.location && meMarker\) \{[\s\S]{0,120}closest\?\.\('\.uw-me'\)\) return;[\s\S]{0,160}< 28\) return;/);
   assert.match(src, /follow\.start\(\); \};/, 'the first view and an early apply wait for ready');
   // the hash and the view come from one place

@@ -12,9 +12,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { previewSite } from './preview-fixture.mjs';
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// the example sites are kept out of this repository (too large); tests that open one skip without them
-const NO_EXAMPLES = fs.existsSync(path.join(HERE, '..', 'examples')) ? false : 'needs examples/ (not in this repository)';
 const SKILL = path.join(HERE, '..', 'skills', 'interactive-map');
 const { loadPlaywright, launchChromium, createStaticServer, listen } = await import(pathToFileURL(path.join(SKILL, 'scripts', 'lib', 'cmd-serve.mjs')).href);
 
@@ -44,11 +44,8 @@ const SQUEEZE_WHILE_BUILDING = `(() => {
   } });
 })();`;
 
-test('the canvas takes the container\'s size when the frame changes size right after the map is built', { skip: NO_EXAMPLES || (pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)'), timeout: 120000 }, async () => {
-  const dir = path.join(tmp, 'site');
-  fs.cpSync(path.join(HERE, '..', 'examples', 'taipei-stay'), dir, { recursive: true, filter: (p) => !/[/\\](snapshots|\.uwcache)([/\\]|$)/.test(p) });
-  fs.rmSync(path.join(dir, 'engine'), { recursive: true, force: true });
-  fs.cpSync(path.join(SKILL, 'starter', 'engine'), path.join(dir, 'engine'), { recursive: true });
+test('the canvas takes the container\'s size when the frame changes size right after the map is built', { skip: pw ? false : 'Playwright not found (set UW_PLAYWRIGHT)', timeout: 120000 }, async () => {
+  const dir = previewSite(tmp, 'stay');
   const server = createStaticServer(dir);
   const port = await listen(server, 0, '127.0.0.1');
   closers.push(() => new Promise((r) => server.close(r)));

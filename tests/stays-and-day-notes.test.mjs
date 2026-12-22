@@ -406,12 +406,60 @@ test('validate: uw stay that found none counts once widened to its widest; the r
   assert.match(why.fix, /no such page: uw set none stays:old-town --unset note, and the reply says no place to stay was found within 3000 m of Old town$/);
 });
 
+test('validate: a traveller with a room can keep their nights and start at a nearby landmark without a hotel search', async () => {
+  const site = 'arranged', stop = 'stops:seville';
+  ok(await uw(['new', site, '--asked', '', '--title', 'Seville', '--expect', 'Seville:2', '--center', CITY.join(','), '--zoom', '13']), 'new');
+  ok(await uw(['add-point', site, '--layer', 'stops', '--query', 'Seville', '--country', 'ES', '--kind', 'city', '--id', 'seville', '--props', '{"nights":2}']), 'stop');
+  ok(await uw(['add-point', site, '--layer', 'base', '--at', SANTA_CRUZ.join(','), '--name', 'Approximate starting area', '--kind', 'area', '--id', 'start']), 'start');
+  ok(await uw(['plan', site, '--stops', 'stops', '--ids', 'seville', '--nights', '2', '--start', '2026-11-06']), 'plan');
+  const cfg = cfgOf(site);
+  for (const day of cfg.plan.days) day.focus = { layer: 'base', id: 'start' };
+  fs.writeFileSync(path.join(tmp, site, 'map.config.json'), JSON.stringify(cfg));
+  const check = () => uw(['validate', site, '--signal', '--json']);
+  const mark = async (value) => ok(await uw(['set', site, stop, '--props', JSON.stringify({ stay_arranged: value })]), 'mark lodging');
+  const missing = staysError(await check());
+  assert.match(missing.fix, /already have a room.*stops:seville.*"stay_arranged":true/);
+  await mark('true');
+  assert.ok(staysError(await check()), 'the marker must be a boolean on the night stop');
+  await mark(true);
+  const v = await check();
+  ok(v, 'existing room');
+  assert.ok(!v.json.warnings.some((w) => /^places to stay:/.test(w.message)));
+  assert.equal(layerOf(site, 'stops')[0].properties.nights, 2);
+
+  // The marker covers the actual starting pin only. A recommendation still needs its source,
+  // and a different area still needs a lookup, even in the same layer.
+  ok(await uw(['set', site, 'base:start', '--note', 'Recommended area for first-time visitors']), 'unsourced recommendation');
+  assert.ok((await check()).json.errors.some((e) => /base:start.*says why to stay.*cites no page/.test(e.message)));
+  ok(await uw(['add-point', site, '--layer', 'base', '--at', off(SANTA_CRUZ, -600, 250).join(','), '--name', 'Plaza Nueva', '--kind', 'square', '--id', 'plaza']), 'other pin');
+  const other = staysError(await check());
+  assert.match(other.message, /only the area Plaza Nueva/);
+  assert.match(other.fix, /--near base:plaza/);
+});
+
+test('validate: an existing room belongs to that stop alone, even with no starting pin yet', async () => {
+  const site = 'one-room';
+  ok(await uw(['new', site, '--asked', '', '--title', 'Seville and Carmona', '--center', CITY.join(','), '--zoom', '11']), 'new');
+  for (const [city, near] of [['Seville', CITY], ['Carmona', CARMONA]]) {
+    const props = city === 'Seville' ? { nights: 2, stay_arranged: true } : { nights: 2 };
+    ok(await uw(['add-point', site, '--layer', 'stops', '--query', city, '--country', 'ES', '--kind', 'city', '--near', near.join(','), '--id', city.toLowerCase(), '--props', JSON.stringify(props)]), city);
+  }
+  ok(await uw(['plan', site, '--stops', 'stops', '--ids', 'seville,carmona', '--nights', '2,2', '--start', '2026-11-06']), 'plan');
+  ok(await uw(['fit', site]), 'fit');
+  const v = await uw(['validate', site, '--json']);
+  const stays = [...v.json.errors, ...v.json.warnings].filter((m) => /^places to stay:/.test(m.message));
+  assert.equal(stays.length, 1, JSON.stringify(stays));
+  assert.match(stays[0].message, /Carmona \(2 nights\) has none/);
+});
+
 test('validate: a square or a landmark pinned among the places to stay is not one', async () => {
   await smallTrip('sq', [{ id: 'plaza-nueva', name: 'Plaza Nueva', kind: 'square', c: off(SANTA_CRUZ, -600, 250), props: { stop: 'seville' } }]);
   const e = staysError(await uw(['validate', 'sq', '--json']));
   assert.ok(e, 'a square is not a place to stay');
   assert.equal(e.message, 'places to stay: Seville (2 nights) has only the area Plaza Nueva to stay in, and uw stay has not looked for any there');
   assert.match(e.fix, /^uw stay sq --near stays:plaza-nueva --stop seville --kinds hotel /);
+  ok(await uw(['set', 'sq', 'stops:seville', '--props', '{"stay_arranged":true}']), 'existing room');
+  assert.ok(staysError(await uw(['validate', 'sq', '--json'])), 'the stays layer still recommends the square');
   // a guest house, a hostel or an apartment is one
   await smallTrip('gh', [{ id: 'casa', name: 'Casa Sol', kind: 'guest_house', c: off(SANTA_CRUZ, -600, 250), props: { stop: 'seville' } }]);
   assert.equal(staysError(await uw(['validate', 'gh', '--json'])), undefined);

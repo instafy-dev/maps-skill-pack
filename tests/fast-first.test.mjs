@@ -19,7 +19,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uw-fast-'));
 const cache = path.join(tmp, 'cache');
 let mock;
 const baseEnv = () => ({ ...process.env, ...NO_WIKIPEDIA, UW_CACHE: cache, UW_PHOTON: mock.url, UW_OVERPASS: mock.url + '/api/interpreter', UW_OSRM: mock.url,
-  UW_VALHALLA: mock.url, UW_NO_CACHE: '1', UW_TURN_BUDGET: '0' });
+  // Keep the mock's Overpass slot and mirror cooldown shared only by commands in this fixture.
+  INSTAFY_LOOKUP_STATE: path.join(tmp, 'health.json'), UW_VALHALLA: mock.url, UW_NO_CACHE: '1', UW_TURN_BUDGET: '0' });
 const run = (args, env = {}) => new Promise((resolve) => {
   const t0 = Date.now();
   const p = spawn(process.execPath, [UW, ...args], { cwd: tmp, env: { ...baseEnv(), ...env } });

@@ -1,15 +1,33 @@
 // map-pack engine: DOM chrome — bottom sheet / side panel, header controls, tabs, cards, buttons, toasts.
 // Kit-owned file: sites should not edit it.
 import { h, clamp, fill, fmtHour, fmtMetric, fmtDate, humanize, timeIcon, distM, isIOS, round6, reducedMotion, BASIS, LETTER_COLORS, safeUrl, word, isDepartDay } from './util.js';
-import { BASIS_TAG, Question } from './question.js';
+import { BASIS_TAG, caveatText } from './metrics.mjs';
+import { placePath } from './place-icons.mjs';
 import { badgeGlyph } from './layers.js';
+import { placeGallery } from './gallery.mjs';
+import { dayStops, routeChoices, runMinutes, runPace } from './day-walk.mjs';
+import { hikeStats, elevationProfile, hikeLinks } from './hike-ui.mjs';
+
+/** Match list numbers to pins only for a day with one unambiguous visit per place. */
+export function dayStopNumbers(day, layers) {
+  const points = new Set((layers || []).filter((l) => l.type === 'points' && l.tier !== 'option').map((l) => l.id));
+  const numbers = new Map();
+  for (const { layer, id } of dayStops(day)) {
+    if (layer === 'stays') continue;
+    const key = `${layer}:${id}`;
+    if (!points.has(layer) || numbers.has(key)) return new Map();
+    numbers.set(key, numbers.size + 1);
+  }
+  return numbers;
+}
 
 const ICONS = {
   clock: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></g></svg>',
   check: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>',
   chevron: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M9 6l6 6-6 6"/></svg>',
+  layers: '<svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>',
   locate: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M21.4 2.6a1 1 0 0 0-1.06-.22l-17 6.5a1 1 0 0 0 .08 1.9l7.06 2.08 2.08 7.06a1 1 0 0 0 1.9.08l6.5-17a1 1 0 0 0-.22-1.06z"/></svg>',
-  reset: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5"/></svg>',
+  reset: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>',
   close: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>',
   prev: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M15 5l-7 7 7 7"/></svg>',
   next: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>',
@@ -48,14 +66,26 @@ function dayHeading(d, j) {
   return [[lead, t].filter(Boolean).join(' · ') || `Day ${j + 1}`, phrase];
 }
 
+export function routeStats(p) {
+  const minutes = p.mode === 'run' && !Number.isFinite(p.duration_min) && Number.isFinite(p.distance_km)
+    ? runMinutes(p.distance_km * 1000, runPace(p)) : p.duration_min;
+  return [Number.isFinite(p.distance_km) && `${p.distance_km} km`,
+    Number.isFinite(minutes) && `${Math.round(minutes)} min`].filter(Boolean).join(' · ');
+}
+
+function runCaption(properties) {
+  const seconds = Math.round(runPace(properties) * 60);
+  return `Running · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}/km`;
+}
+
 /** a day row's caption, the same words as the timeline page: "4 stops · 2 not checked"; the departure day (nothing is
  * planned on it) says so, so it never reads as a day left empty. The day's base (uw plan's "Base: <stay> · …", where
  * the day starts and ends) is where the traveller sleeps, not a stop: a day with the hotel and two sights read
  * "3 stops" */
-function dayCaption(d) {
+function dayCaption(d, pinned) {
   const items = Array.isArray(d.items) ? d.items : [];
   if (isDepartDay(d) && !items.length) return 'Departure';
-  const stops = items.filter((it) => !/^Base: /.test(String(it?.text || ''))).length;
+  const stops = pinned || items.filter((it) => !/^Base: /.test(String(it?.text || ''))).length;
   const open = items.filter((it) => it && typeof it.check === 'string' && it.check.trim()).length;
   return [stops ? `${stops} ${stops === 1 ? 'stop' : 'stops'}` : null, open ? `${open} not checked` : null].filter(Boolean).join(' · ');
 }
@@ -157,14 +187,22 @@ export class UI {
     this.handle = h('button.uw-handle', { type: 'button', 'aria-label': 'Expand or collapse panel' });
     this.qbox = h('div.uw-qbox', { hidden: true });
     this.missingEl = h('div.uw-missing', { hidden: true });
-    this.grab = h('div.uw-grab', this.handle, h('header.uw-head', h('div.uw-titles', this.titleEl, this.subEl), this.airEl), this.qbox, this.missingEl, this.controls);
+    this.planBack = h('button.uw-plan-back', { type: 'button', hidden: true }, svg('chevron'), h('span'));
+    this.planBack.onclick = () => this.tab === 'places' ? this.ctx.clearSelection() : this.ctx.showPlanDay();
+    const header = h('header.uw-head', h('div.uw-titles', this.titleEl, this.subEl), this.airEl);
+    this.grab = h('div.uw-grab', this.handle, h('div.uw-sheet-nav', this.planBack, header), this.qbox, this.missingEl, this.controls);
     // lens chips scroll sideways, so they live outside the drag handle area (touch-action there is "none")
     this.lensRow = h('div.uw-lensrow', { hidden: true, role: 'toolbar', 'aria-label': 'Lenses' });
     this.progressEl = h('div.uw-progress-wrap', { hidden: true, 'aria-live': 'polite' });
     this.tabsEl = h('nav.uw-tabs', { role: 'tablist' });
+    this.dayStrip = h('div.uw-daystrip', { role: 'toolbar', 'aria-label': 'Choose day', hidden: true });
     this.body = h('div.uw-body');
     this.panels = {};
-    this.sheet = h('section.uw-sheet', { 'aria-label': 'Map panel' }, this.grab, this.lensRow, this.progressEl, this.tabsEl, this.body);
+    this.sheet = h('section.uw-sheet', { 'aria-label': 'Map panel' }, this.grab, this.lensRow, this.progressEl, this.tabsEl, this.dayStrip, this.body);
+    // A group fix can arrive while the user is already opening or reading the plan.
+    for (const type of ['pointerdown', 'keydown']) {
+      this.sheet.addEventListener(type, () => { this.sheetTouched = true; }, { once: true });
+    }
     this.live = h('div.uw-sr', { 'aria-live': 'polite', role: 'status' });
     this.legendPill = h('button.uw-legendpill', { type: 'button', hidden: true });
     this.probe = h('div', { 'aria-hidden': 'true', style: { position: 'absolute', visibility: 'hidden', pointerEvents: 'none', top: 0, left: 0 } });
@@ -186,23 +224,59 @@ export class UI {
   }
 
   // ----- layout / sheet -----
+  get tracking() { return this.root.classList.contains('is-tracking'); }
+  guidanceTarget() {
+    const stop = this.root.querySelector('.uw-gps-stop');
+    if (!stop) return null;
+    return stop.offsetHeight ? stop : this.grab.querySelector('.uw-guidance-finish:not([hidden])') || this.handle;
+  }
   layout() {
     const W = window.innerWidth, H = window.visualViewport?.height || window.innerHeight;
-    const side = W >= 900 || (W > H && W >= 600 && H < 600);
+    // A purpose-built free-roam map has no list to expand. Keep the starter
+    // prompt for blank planning sites and for maps awaiting requested pins.
+    this.roaming = !!this.panels.about && !this.ctx.requestedPlaces?.length &&
+      !!(this.ctx.defaultActivity || (this.ctx.config?.custom && this.sheet.querySelector('.uw-party')));
+    this.sheet.classList.toggle('is-roaming', this.roaming);
+    // A bottom sheet and GPS bar leave too little map on a short landscape phone.
+    const minSide = this.tracking ? 540 : 600;
+    const side = W >= 900 || (W > H && W >= minSide && H < 600);
     if (side !== this.side) { this.side = side; this.root.classList.toggle('is-side', side); this.ctx.onLayout?.(side); }
     this.H = H;
+    this.mountedPlan = side && H <= 520 && W <= 960 && !this.tracking && !!this.panels.plan && !!this.sheet.querySelector('.uw-party');
+    this.root.classList.toggle('is-mounted-plan', this.mountedPlan);
+    // A map opened directly in landscape has no snap yet. Keep the plan
+    // open while watching privately or waiting for the first shared fix.
+    if (this.mountedPlan && !this.sheet.dataset.snap) this.setSnap('half', false);
     if (side) { this.sheet.style.transform = ''; this.sheet.style.height = ''; this.body.style.paddingBottom = ''; this.body.style.removeProperty('--uw-list-end'); return; }
     const cs = getComputedStyle(this.probe);
     const safeTop = parseFloat(cs.paddingTop) || 0, safeBot = parseFloat(cs.paddingBottom) || 0;
-    // peek = header + sliders + the tab bar, so Places / Plan / Compare are visible without opening the sheet first
+    // Measure the collapsed panel even while it is expanded. Following hides the tabs at peek.
     this.qbox.style.maxHeight = ''; this.qbox.style.overflow = ''; // measure the ask at its full height
-    const tabsH = this.tabsEl.hidden ? 0 : Math.max(this.tabsEl.offsetHeight, 45); // 0 while a card hides it; ~1 before tabs are built
-    const extra = (this.lensRow.hidden ? 0 : this.lensRow.offsetHeight) + (this.progressEl.hidden ? 0 : this.progressEl.offsetHeight);
+    const tabsH = this.tabsEl.hidden || this.tracking ? 0 : Math.max(this.tabsEl.offsetHeight, 45); // 0 while a card hides it; ~1 before tabs are built
+    const actions = this.sheet.querySelector(this.card ? '.uw-gps-bar' : '.uw-gps-bar:not(.is-compact)');
+    const extra = (this.lensRow.hidden ? 0 : this.lensRow.offsetHeight) + (this.progressEl.hidden ? 0 : this.progressEl.offsetHeight) +
+      (this.sheet.querySelector('.uw-street')?.offsetHeight || 0) + (actions?.offsetHeight || 0) +
+      (this.sheet.querySelector('.uw-party')?.offsetHeight || 0);
     // with a card open (its own head replaces the ask on phones) the peek still shows the card's head; the tab bar
     // ends PEEK_GAP above the bottom edge
     this.peekGap = !this.tabsEl.hidden && !this.sheet.classList.contains('has-card') ? PEEK_GAP : 0;
     const content = Math.max(this.card && this.qmode ? 116 : 0, this.grab.offsetHeight + extra + tabsH + this.peekGap);
     const s = sheetSnaps({ H, safeTop, safeBot, content });
+    // When a photo strip pushes the last line just below the fold, give the
+    // stop a little more height without losing the map or its controls.
+    if (this.card?.tripActions && this.card.media?.photos.length && !this.tracking) {
+      const room = H - safeBot - this.grab.offsetHeight - this.panels.card.offsetHeight - 8;
+      s.half = Math.min(s.half, Math.max(Math.round(H * 0.35), s.half - 64, room));
+    }
+    // A short route summary should leave the rest of the map visible. Keep
+    // enough space between snap points to still collapse it with a drag.
+    if (this.card?.routeCard && !this.tracking) {
+      const room = H - safeBot - this.grab.offsetHeight - extra - this.panels.card.offsetHeight - 12;
+      s.half = Math.max(s.half, Math.min(room, s.peek - 80));
+    }
+    // A compact plan still needs room for Layers, Locate and Reset (three 44 px targets,
+    // gaps and margins). Preserve at least half the normal list allowance in short embeds.
+    if (this.ctx.config?.plan?.days?.length) s.half = Math.max(s.half, Math.min(safeTop + 176, s.peek - LIST_MIN / 2));
     this.peekH = content + safeBot;
     this.qboxH = this.qbox.hidden ? 0 : this.qbox.offsetHeight;
     this.peekCut = this.card ? 0 : s.cut;
@@ -216,8 +290,20 @@ export class UI {
     // phones: the button column only covers the top right, so the sides stay narrow and the data gets the width
     const hi = this.hostInsets;
     const pad = this.side ? { top: 60 + hi.top, right: 72 + hi.right, bottom: 36 + hi.bottom, left: this.sheet.offsetWidth + 44 + hi.left } : { top: 64 + hi.top, right: 58 + hi.right, bottom: 40, left: 18 + hi.left };
+    // Fit the group between the sidebar and the actual toolbar. Its width
+    // changes with the button labels and the phone's safe area on rotation.
+    if (this.side && this.sheet.querySelector('.uw-party') && this.fabs.offsetWidth)
+      pad.right = Math.max(pad.right, this.root.clientWidth - this.fabs.offsetLeft + 16);
     // phones: the sheet's peek already sits above a host's bottom bar (--sab), so the sheet top covers both
-    if (!this.side) pad.bottom = Math.min(this.H - this.snaps[this.snap === 'full' ? 'half' : this.snap], this.H * 0.55) + 24;
+    if (!this.side) {
+      // The sheet can cover more than half of a short preview. Fit to its actual edge
+      // and trim the sky above the route before sacrificing space for the pins.
+      const edge = this.snaps[this.snap === 'full' ? 'half' : this.snap];
+      pad.bottom = this.H - edge + 24;
+      // Leave room for a numbered trail stop beside the right-hand controls.
+      if (this.ctx.config.plan?.kind === 'hikes') pad.right += 18;
+      pad.top = hi.top + Math.min(64, Math.max(16, Math.round((edge - hi.top - 120) / 2)));
+    }
     pad.top = Math.min(pad.top, this.H * 0.2);
     const W = this.root.clientWidth || window.innerWidth;
     const fitV = this.H - 60 - pad.top - pad.bottom, fitH = W - 60 - pad.left - pad.right;
@@ -226,12 +312,14 @@ export class UI {
     return pad;
   }
   setSnap(name, animate = true) {
-    if (this.side) { this.snap = name; return; }
+    if (this.roaming && !this.card) name = 'peek';
     this.snap = name;
+    this.sheet.dataset.snap = name;
+    this.handle.setAttribute('aria-expanded', String(name !== 'peek'));
+    if (this.side) return;
     const y = this.snaps[name];
     this.sheet.classList.toggle('is-anim', animate && !reducedMotion());
     this.sheet.style.transform = `translate3d(0,${y}px,0)`;
-    this.sheet.dataset.snap = name;
     // a frame too short for the whole ask: at peek the verdict lines are cut so the tab bar stays above the inset
     const cut = name === 'peek' && this.peekCut > 0 && this.qboxH > 0 ? Math.max(0, this.qboxH - this.peekCut) : null;
     this.qbox.style.maxHeight = cut == null ? '' : cut + 'px'; this.qbox.style.overflow = cut == null ? '' : 'hidden';
@@ -242,7 +330,6 @@ export class UI {
     // sheet was going, its rows ran on under a host's composer while a slide up was drawn (and in a frame that drew
     // none of it); kept for where it came from, a raised list stayed blank all the way up
     this.listEnd(y);
-    this.handle.setAttribute('aria-expanded', String(name !== 'peek'));
     this.ctx.onSnap?.(name);
   }
   /** The list of a sheet whose top is at `top` ends at the frame's bottom edge (a host's composer, the phone's home
@@ -252,14 +339,16 @@ export class UI {
   listEnd(top) {
     const below = Math.max(0, top - this.snaps.full);
     const gap = top >= this.snaps.peek - 0.5 && this.peekGap ? this.peekGap + 16 : 0;
-    this.body.style.paddingBottom = `calc(${below}px + var(--sab) + 16px)`;
+    // At peek the tabs leave just peekGap for the body. A larger padding
+    // forces it past the sheet edge and the mask jumps on the first frame.
+    this.body.style.paddingBottom = `calc(${below}px + var(--sab) + ${gap ? this.peekGap : 16}px)`;
     this.body.style.setProperty('--uw-list-end', `calc(${below + gap}px + var(--sab))`);
   }
   initDrag() {
     let start = null;
-    const isControl = (t) => t.closest('.uw-slider, .uw-air, input, .uw-lensrow');
+    const isControl = (t) => t.closest('.uw-slider, .uw-air, .uw-plan-back, input, .uw-lensrow');
     const onDown = (e) => {
-      if (this.side || e.button > 0 || isControl(e.target)) return;
+      if (this.side || (this.roaming && !this.card) || e.button > 0 || isControl(e.target)) return;
       start = { y: e.clientY, x: e.clientX, top: this.snaps[this.snap], t: performance.now(), id: e.pointerId, moved: false, samples: [[performance.now(), e.clientY]] };
     };
     const onMove = (e) => {
@@ -283,10 +372,7 @@ export class UI {
       if (!start || e.pointerId !== start.id) return;
       const s = start; start = null;
       this.sheet.classList.remove('is-dragging');
-      if (!s.moved) {
-        if (e.type === 'pointerup' && !e.target.closest('button, a, .uw-tab') && e.target.closest('.uw-grab')) this.toggleSheet();
-        return;
-      }
+      if (!s.moved) return;
       this.suppressClick = performance.now();
       const [t0, y0] = s.samples[0], [t1, y1] = s.samples[s.samples.length - 1];
       const v = (y1 - y0) / Math.max(1, t1 - t0);
@@ -302,10 +388,15 @@ export class UI {
     window.addEventListener('pointercancel', onUp, true);
     this.sheet.addEventListener('click', (e) => { if (this.suppressClick && performance.now() - this.suppressClick < 350) { e.stopPropagation(); e.preventDefault(); } }, true);
     this.handle.addEventListener('click', (e) => { e.stopPropagation(); this.toggleSheet(); });
+    // Wait for click. Moving the sheet on pointerup can send a touch's click to the map underneath.
+    this.grab.addEventListener('click', (e) => {
+      if (isControl(e.target) || e.target.closest('button, a, .uw-tab')) return;
+      if (!this.side || (this.foldingPanel && e.target.closest('.uw-guidance, .uw-titles'))) this.toggleSheet();
+    });
     // pull the list down from its top to collapse the sheet (like native sheets)
     let pull = null;
     this.body.addEventListener('touchstart', (e) => {
-      if (this.side || e.touches.length !== 1 || e.target.closest('.uw-slider, .uw-chips-scroll')) { pull = null; return; }
+      if (this.side || e.touches.length !== 1 || e.target.closest('.uw-slider, .uw-chips-scroll, .uw-gallery-track')) { pull = null; return; }
       const t = e.touches[0];
       pull = { y: t.clientY, top: this.snaps[this.snap], active: false, samples: [[performance.now(), t.clientY]] };
     }, { passive: true });
@@ -335,10 +426,21 @@ export class UI {
     this.body.addEventListener('touchend', endPull, { passive: true });
     this.body.addEventListener('touchcancel', endPull, { passive: true });
   }
-  toggleSheet() { if (this.side) return; this.setSnap(this.snap === 'peek' ? 'half' : this.snap === 'half' ? 'full' : 'peek'); }
+  get foldingPanel() { return (this.tracking || this.mountedPlan) && !this.card; }
+  toggleSheet() {
+    // Following has one tap to details and one back to the map. A drag can still open the full sheet.
+    if (this.foldingPanel) this.setSnap(this.snap === 'peek' ? 'half' : 'peek');
+    else if (!this.side) this.setSnap(this.snap === 'peek' ? 'half' : this.snap === 'half' ? 'full' : 'peek');
+  }
   /** make the map visible again (used when something happens on the map: fly, plan step, walk) */
   revealMap(to = 'half') { if (!this.side && (this.snap === 'full' || (to === 'peek' && this.snap !== 'peek'))) this.setSnap(to); }
-  ensureOpen(min = 'half') { if (!this.side && (this.snap === 'peek' || (min === 'full' && this.snap === 'half'))) this.setSnap(min); }
+  revealSharedMap() {
+    if (this.tab !== 'plan' || this.sheetTouched || this.ctx.tabTouched || this.ctx.reloadState?.snap ||
+        this.ctx.follow?.following || this.body.scrollTop || this.sheet.contains(document.activeElement)) return;
+    if (this.mountedPlan) this.setSnap('peek');
+    else this.revealMap('peek');
+  }
+  ensureOpen(min = 'half') { if ((!this.side || this.tracking || this.foldingPanel) && (this.snap === 'peek' || (min === 'full' && this.snap === 'half'))) this.setSnap(min); }
 
   // ----- header -----
   /** "Not found yet": places asked for that are not on the map; one line, tap for what was tried */
@@ -359,6 +461,13 @@ export class UI {
     this.layout();
   }
   setTitle(title, sub) { this.siteTitle = title || 'Map'; this.titleEl.textContent = this.siteTitle; this.subEl.textContent = sub || ''; this.subEl.hidden = !sub; }
+
+  // The shortlist is hidden during tracking. Keep the chosen trail visible in its place.
+  showHikeTitle(title) {
+    const previous = this.titleEl.textContent;
+    this.titleEl.textContent = stripEmoji(title).trim() || previous;
+    return () => { this.titleEl.textContent = previous; };
+  }
 
   buildControls({ time, vibe }) {
     this.controls.innerHTML = '';
@@ -399,9 +508,10 @@ export class UI {
   // ----- tabs -----
   buildTabs(tabs) {
     this.tabsEl.innerHTML = ''; this.body.innerHTML = ''; this.panels = {};
+    this.dayStrip.replaceChildren();
     for (const t of tabs) {
       const b = h('button.uw-tab', { type: 'button', role: 'tab', 'data-tab': t.id, 'aria-selected': 'false' }, t.label);
-      b.addEventListener('click', () => { this.showTab(t.id); this.ensureOpen(); this.ctx.onTab?.(t.id); });
+      b.addEventListener('click', () => { const previous = this.tab; this.showTab(t.id); this.ensureOpen(); this.ctx.onTab?.(t.id, previous); });
       this.tabsEl.append(b);
       this.panels[t.id] = h('div.uw-panel', { role: 'tabpanel', 'data-panel': t.id, hidden: true });
       this.body.append(this.panels[t.id]);
@@ -419,14 +529,26 @@ export class UI {
     if (!this.panels[id]) return;
     if (id !== 'card') this.tab = id;
     for (const [k, p] of Object.entries(this.panels)) p.hidden = this.card ? k !== 'card' : k !== id;
+    this.showDayStrip();
     for (const b of this.tabsEl.children) b.setAttribute('aria-selected', String(!this.card && b.dataset.tab === id));
     const had = this.sheet.classList.contains('has-card');
     this.sheet.classList.toggle('has-card', !!this.card);
-    if (had !== !!this.card && this.qmode && !this.side) this.layout();
+    const day = this.planStopDay, wasBack = !this.planBack.hidden;
+    const place = this.layerDialog && this.tab === 'places' && this.card?.kind === 'feature';
+    this.planBack.hidden = !day && !place;
+    if (place) this.planBack.lastChild.textContent = 'Back to places';
+    else if (day) this.planBack.lastChild.textContent = this.ctx.dayRouteFeature(day) ? 'Back to route' : 'Back to plan';
+    const fitCard = !!(this.card?.media?.photos.length || this.card?.routeCard);
+    if (!this.side && ((had !== !!this.card && (this.qmode || this.roaming)) || wasBack !== !this.planBack.hidden || fitCard || this.hadFitCard)) this.layout();
+    this.hadFitCard = fitCard;
     this.body.scrollTop = 0;
     this.ctx.onView?.();
   }
   openSheet(name) {
+    if (name === 'layers' && this.layerDialog) {
+      if (!this.layerDialog.open) this.layerDialog.showModal();
+      return;
+    }
     if (name === 'card') { if (this.card) this.ensureOpen(); return; }
     if (this.panels[name]) { this.card = null; this.showTab(name); this.ensureOpen(); this.ctx.onTab?.(name); }
   }
@@ -460,7 +582,7 @@ export class UI {
       for (const it of items.slice(0, 300)) {
         n++;
         const row = h('button.uw-row', { type: 'button', 'data-id': it.id, 'data-layer': it.layer },
-          it.letter ? this.letterChip(it.letter, it.color, 40) : this.badge(it.emoji, it.color, it.small ? 32 : 40),
+          it.letter ? this.letterChip(it.letter, it.color, 40) : this.badge(it.emoji, it.color, it.small ? 32 : 40, it.placeIcon),
           h('span.uw-row-main', h('span.uw-row-title', it.name || '(unnamed)'), it.sub ? h('span.uw-row-sub', it.sub) : null),
           it.price ? h('span.uw-chip.uw-chip-price', it.price) : null,
           it.vote ? h('span.uw-chip.uw-chip-' + it.vote.kind, it.vote.text) : null);
@@ -481,58 +603,131 @@ export class UI {
     if (!n) this.placesList.append(h('p.uw-empty', q ? `Nothing matches “${q}”.` : 'No places yet.'));
   }
 
-  /** a place's round badge in lists and card heads; its emoji is placed by its ink, as on the map's pins */
-  badge(emoji, color, d = 36) {
+  /** Share the pin outline across cards and lists. Custom emoji keep their original ink centring. */
+  badge(emoji, color, d = 36, icon = null) {
+    const path = placePath(icon);
+    if (path) {
+      const size = Math.min(d, 40) + 'px';
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      const line = document.createElementNS(svg.namespaceURI, 'path');
+      line.setAttribute('d', path); svg.append(line);
+      return h('span.uw-badge.uw-place-icon', { style: { width: size, height: size }, 'aria-hidden': 'true' }, svg);
+    }
     return h('span.uw-badge', { style: { background: color || '#64748b', width: d + 'px', height: d + 'px', fontSize: Math.round(d * 0.5) + 'px' }, 'aria-hidden': 'true' }, emoji ? badgeGlyph(emoji, Math.round(d * 0.5), d) : '');
   }
 
   // ----- plan -----
-  /** One list of every day, the same day rows as Instafy's timeline page: "Sat 24 Oct · Taipei" (or "Day 1 · Taipei")
-   * with the same caption ("4 stops · 2 not checked"). The current day is open under its row; a tap on another row
-   * opens that day. One way to move between days (no stepper above the list), and the list is not a card inside the
-   * panel: no chips, no dots, every day one tap away. */
+  // A stop can open from the itinerary, a numbered pin or a shared day link.
+  get planStopDay() {
+    if (this.tab !== 'plan' || !this.card) return null;
+    const day = this.ctx.config.plan?.days?.[this.planShown];
+    if (this.card.planPoint) return day;
+    const matches = ref => ref && ref.layer === this.card.layer && String(ref.id) === String(this.card.id);
+    return day && (matches(day.focus) || (day.route && day.route === this.card.layer) || day.items?.some(it => matches(it.ref))) ? day : null;
+  }
+  /** Keep day navigation above the scrolling stops. Scroll only the strip, never the map or host frame. */
+  showDayStrip() {
+    const strip = this.dayStrip;
+    strip.hidden = !this.panels.plan || this.panels.plan.hidden || strip.childElementCount < 2;
+    if (strip.hidden) return;
+    const active = strip.children[this.planShown];
+    if (active && (active.offsetLeft < strip.scrollLeft || active.offsetLeft + active.offsetWidth > strip.scrollLeft + strip.clientWidth))
+      strip.scrollLeft = active.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2;
+  }
+  // Read only what is in the saved day. buildTabs replaces this panel once the layers
+  // can resolve pins and route actions. A day with only unresolved refs has nothing to show yet.
+  previewPlan(plan, index) {
+    const day = plan.days[index];
+    if (!day || (!day.text && !day.note && !(Array.isArray(day.items) && day.items.some(it => it?.text)))) return;
+    const draft = plan.draft || this.ctx.reloadState?.firstPlan;
+    const heading = routeChoices(plan) ? stripEmoji(day.title) :
+      plan.days.length > 1 || day.title !== this.ctx.config.title ? dayHeading(day, index)[0] : '';
+    const status = h('span.uw-dayrow-c', { role: 'status' }, draft ? 'Draft · Loading map…' : 'Loading map…');
+    const head = h('div.uw-dayrow-tt', heading ? h('h2.uw-dayrow-t', heading) : null, status);
+    this.tabsEl.hidden = true;
+    const numbers = dayStopNumbers(day, this.ctx.config.layers);
+    this.body.append(h('div.uw-panel.uw-plan-preview', h('div.uw-dayrows', head, this.dayBody(day, numbers, null, '', { preview: true }))));
+    if (!this.side) this.setSnap('half', false);
+  }
   renderPlan(plan, index) {
     const p = this.panels.plan; if (!p || !plan) return;
     const days = plan.days || [];
+    const hikes = plan.kind === 'hikes', routes = plan.kind === 'routes', choices = routeChoices(plan);
+    const focused = this.dayStrip.contains(document.activeElement);
+    this.dayStrip.replaceChildren();
+    this.dayStrip.classList.toggle('uw-hike-strip', choices);
+    this.dayStrip.setAttribute('aria-label', hikes ? 'Choose hike' : routes ? 'Choose route' : 'Choose day');
     p.innerHTML = '';
+    if (!p.hidden && this.planShown !== index) this.body.scrollTop = 0;
+    this.planShown = index;
+    this.dayStrip.hidden = true;
     if (!days.length) { p.append(h('p.uw-empty', 'No plan yet.')); return; }
     const list = h('ol.uw-dayrows');
     days.forEach((day, j) => {
       const open = j === index;
-      const [title] = dayHeading(day, j);
-      const cap = dayCaption(day);
-      const head = h('button.uw-dayrow-h', { type: 'button', 'aria-expanded': String(open), 'data-day': j },
-        h('span.uw-dayrow-tt', h(open ? 'h2.uw-dayrow-t.uw-day-title' : 'span.uw-dayrow-t', title), cap ? h('span.uw-dayrow-c', cap) : null), svg('chevron'));
-      head.onclick = () => this.ctx.setDay(j);
-      const li = h('li.uw-dayrow' + (open ? '.is-open' : ''), { id: `uw-day-${j + 1}` }, head);
-      if (open) li.append(this.dayBody(day, j));
+      const title = choices ? stripEmoji(day.title || `${hikes ? 'Hike' : 'Route'} ${j + 1}`) : dayHeading(day, j)[0];
+      const id = `uw-day-${j + 1}`;
+      if (days.length > 1) {
+        const label = choices ? title : `Day ${j + 1}`;
+        const secondary = hikes ? hikeStats(day.hike || {}, true) : routes ? null : title.match(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2} [a-z]{3}\b/i)?.[0];
+        const name = hikes ? `${title} · ${hikeStats(day.hike || {})}` : title.startsWith(label) ? title : `${label} · ${title}`;
+        const b = h('button.uw-dayrow-h', { type: 'button', 'data-day': j, title,
+          'aria-label': name, 'aria-pressed': String(open),
+          'aria-controls': id, tabindex: open ? 0 : -1 }, h('strong', label), secondary ? h('span', secondary) : null);
+        b.onclick = () => this.ctx.setDay(j);
+        b.onkeydown = (e) => {
+          const to = { ArrowLeft: j - 1, ArrowRight: j + 1, Home: 0, End: days.length - 1 }[e.key];
+          if (to == null) return;
+          e.preventDefault();
+          this.ctx.setDay((to + days.length) % days.length);
+        };
+        this.dayStrip.append(b);
+      }
+      const numbers = open ? dayStopNumbers(day, this.ctx.config?.layers) : null;
+      // A complete set of visits may still change order while the first routes are built.
+      const provisional = plan.draft || this.ctx.reloadState?.firstPlan;
+      const route = open && day.route && this.ctx.dayRouteFeature(day);
+      const mode = route && this.ctx.routeTravelMode(route);
+      const stats = route ? routeStats(route.properties) : '';
+      // Reclaim a repeated title for the route estimate and main action.
+      // Driving has a preview, but unlike cycling and walking no GPS watch.
+      const drive = route && !mode && this.ctx.dayWalkLabel(day)[2] === 'drive';
+      const summary = !hikes && days.length === 1 && (mode || drive) && stats && !day.date && day.title === this.ctx.config.title
+        ? `Est. ${stats}` : '';
+      const travel = route?.properties?.mode === 'run' ? runCaption(route.properties) :
+        mode === 'bicycling' ? 'By bike' : drive ? 'By car' : summary ? 'On foot' : null;
+      const cap = choices ? '' : [provisional ? 'Draft' : null, travel, dayCaption(day, numbers?.size)].filter(Boolean).join(' · ');
+      const head = h(summary ? 'div.uw-dayrow-tt.uw-loop-summary' : 'div.uw-dayrow-tt', h(open ? 'h2.uw-dayrow-t.uw-day-title' : 'span.uw-dayrow-t', summary || title), cap ? h('span.uw-dayrow-c', cap) : null);
+      if (mode) {
+        const follow = h('button.uw-follow-me', { type: 'button' }, svg('locate'), 'Follow me');
+        follow.onclick = () => this.ctx.followMe();
+        head.append(follow);
+      }
+      const li = h('li.uw-dayrow' + (open ? '.is-open' : ''), { id, hidden: !open }, head);
+      if (open) li.append(this.dayBody(day, numbers, route, summary ? '' : stats, { driveHead: summary && drive ? head : null }));
       list.append(li);
     });
     p.append(list);
-    // a new day: bring its row to the top of the panel (the list stays where it was on a plain redraw)
-    if (this.planShown !== index) {
-      const was = this.planShown;
-      this.planShown = index;
-      // the open day's row starts at the top of the panel, never part-way through the row above
-      if (was != null || index > 0) requestAnimationFrame(() => { const row = list.children[index]; if (row && this.body) this.body.scrollTop += row.getBoundingClientRect().top - this.body.getBoundingClientRect().top - 4; });
-    }
+    this.showDayStrip();
+    if (focused && !this.dayStrip.hidden) this.dayStrip.children[index]?.focus({ preventScroll: true });
   }
-  /** the open day: its walk, its text and its items (the timeline page's stop rows: the name, then its note, what is
-   * not checked and its source, each on its own line). Opening the day already frames it on the map and sets its hour (Adjust shows it), so
-   * there is no second "Show on map" or clock chip; a one-day plan keeps "Show on map" as its only way in. */
-  dayBody(d, index) {
+  /** A routed day already fits on the map. Keep optional actions below the places. */
+  dayBody(d, numbers, route, stats, { preview = false, driveHead = null } = {}) {
     const box = h('div.uw-dayrow-b');
-    const meta = [];
-    if ((this.ctx.config?.plan?.days?.length || 0) <= 1) {
+    const hike = this.ctx.config.plan?.kind === 'hikes' && d.hike;
+    if (hike) {
+      box.append(h('p.uw-hike-stats', hikeStats(hike)));
+      const profile = elevationProfile(hike.profile);
+      if (profile) box.append(profile);
+    }
+    const actions = h('div.uw-day-route');
+    if (!preview && !driveHead && (this.ctx.config?.plan?.days?.length || 0) <= 1) {
       const show = h('button.uw-chip.uw-chip-btn', { type: 'button' }, svg('pin'), 'Show on map');
-      show.onclick = () => this.ctx.setDay(index);
-      meta.push(show);
+      show.onclick = () => this.ctx.showPlanDay();
+      if (route) actions.append(show);
+      else box.append(h('div.uw-chips', show));
     }
-    if (d.route) {
-      const [, lab] = this.ctx.dayWalkLabel(d);
-      const b = h('button.uw-chip.uw-chip-btn', { type: 'button' }, lab); b.onclick = () => this.ctx.walkDay(d); meta.push(b);
-    }
-    if (meta.length) box.append(h('div.uw-chips', meta));
     if (d.text) box.append(h('p.uw-text', d.text));
     // the day's own note (a warning, a plan B, "book the tickets ahead"), above its places, as the timeline page shows
     // a day's note (uw set <site> plan:day1 --note "…")
@@ -540,15 +735,20 @@ export class UI {
     if (Array.isArray(d.items) && d.items.length) {
       const ol = h('ol.uw-items');
       d.items.forEach((it) => {
-        const info = it.ref ? this.ctx.refInfo(it.ref) : null;
-        // the timeline page's stop row: the name, then each caption on its own line (the note, what is not checked,
-        // the source). No time column and no dividers: the order carries the sequence (the hour still frames the map)
+        if (preview && !it?.text) return;
+        const info = !preview && it.ref ? this.ctx.refInfo(it.ref) : null;
+        // The visit description and any additional note stay with the name, in the same tap target.
         const note = typeof it.note === 'string' && it.note.trim() ? h('span.uw-item-note', stripEmoji(it.note.trim()).slice(0, 120)) : null;
         // a stop on the map is a real button (its name and note) that shows it; its links sit beside it, never inside
-        const name = [h('span.uw-item-t', stripEmoji(it.text || info?.name || '')), note];
-        const go = info ? h('button.uw-item-go', { type: 'button' }, ...name) : null;
+        const text = stripEmoji(it.text || info?.name || '');
+        const split = info || (preview && it.ref) ? text.indexOf(' · ') : -1;
+        const name = h('span.uw-item-name', h('span.uw-item-t', split > 0 ? text.slice(0, split) : text),
+          split > 0 ? h('span.uw-item-note', text.slice(split + 3)) : null, note);
+        const n = (info || (preview && it.ref)) && numbers.get(`${it.ref.layer}:${it.ref.id}`);
+        const badge = n ? h('span.uw-item-n', String(n)) : null;
+        const go = info ? h('button.uw-item-go', { type: 'button' }, badge, name) : null;
         if (go) go.onclick = (e) => this.ctx.select(it.ref.layer, it.ref.id, { from: 'plan', keepDay: true }, e);
-        const body = h('span.uw-item-b', ...(go ? [go] : name));
+        const body = h('span.uw-item-b', go || (badge ? h('span.uw-item-preview', badge, name) : name));
         const li = h('li.uw-item', body);
         // what is not checked about this stop, in the pages' words: "Not checked · which trails are open · where to check ↗"
         if (typeof it.check === 'string' && it.check.trim()) {
@@ -560,20 +760,93 @@ export class UI {
         const src = safeUrl(it.url);
         if (src) {
           let host = ''; try { host = new URL(src).hostname.replace(/^www\./, ''); } catch { /* */ }
-          const a = h('a.uw-item-src', { href: src, target: '_blank', rel: 'noopener noreferrer', title: it.source || host }, `${it.source || host} ↗`);
-          body.append(h('span.uw-item-cap', a));
+          const source = String(it.source || host);
+          const label = source.length > 14 && host.length < source.length ? host : source;
+          const a = h('a.uw-item-src', { href: src, target: '_blank', rel: 'noopener noreferrer', title: source,
+            'aria-label': `Source for ${info?.name || text} · ${source}${host !== source ? ' · ' + host : ''}` }, `${label} ↗`);
+          li.append(h('span.uw-item-cap', a));
         }
         ol.append(li);
       });
       box.append(ol);
     }
+    if (stats && !hike) actions.append(h('span', 'Est. ' + stats));
+    if (route && !this.ctx.config.layers.some((l) => l.id === d.route && l.animate === false)) {
+      const label = hike ? 'Preview hike' : this.ctx.dayWalkLabel(d)[1];
+      const preview = h('button.uw-day-preview', { type: 'button' }, label);
+      preview.onclick = () => this.ctx.walkDay(d);
+      (driveHead || actions).append(preview);
+    }
+    if (actions.childElementCount) box.append(actions);
+    const ideas = !preview && this.ctx.outdoor?.cards?.ideas();
+    if (ideas) box.append(ideas);
+    if (hike) {
+      if (!d.note && (!hike.status_url || !hike.weather_url)) box.append(h('p.uw-text.uw-day-note', 'Check trail conditions and weather before setting out.'));
+      const links = hikeLinks(hike);
+      if (links) box.append(links);
+    }
     return box;
   }
 
   // ----- layers -----
+  // On trips this is a temporary map control. Never swap out the plan, stop card or search results underneath.
+  buildMapLayers() {
+    const title = word(this.ctx.config.locale, 'layers');
+    const button = this.layersButton = this.addButton({ id: 'uw-layers', title, html: this.icon('layers'), onClick: () => this.openSheet('layers') });
+    button.append(h('span', title));
+    button.setAttribute('aria-haspopup', 'dialog');
+    this.layerList = h('div.uw-layer-list');
+    this.layerDialog = this.mapDialog('uw-map-layers', title, 'Close layers', this.layerList);
+  }
+  // These dialogs sit above the current card or itinerary. Escape must only dismiss the top one.
+  mapDialog(cls, title, closeLabel, content, dismiss) {
+    const close = h('button.uw-iconbtn.uw-close', { type: 'button', 'aria-label': closeLabel }, svg('close'));
+    const dialog = h('dialog.' + cls, { 'aria-label': title },
+      h('div.uw-dialog-head', h('h2', title), close), content);
+    const hide = dismiss || (() => dialog.close());
+    close.onclick = hide;
+    dialog.onclick = e => { if (e.target === dialog) hide(); };
+    dialog.onkeydown = e => { if (e.key === 'Escape') e.stopPropagation(); };
+    dialog.oncancel = e => { e.preventDefault(); hide(); };
+    this.root.append(dialog);
+    return dialog;
+  }
+  get layersPanel() { return this.layerList || this.panels.layers; }
+  syncTilt() {
+    if (!this.tilt) return;
+    const auto = this.root.classList.contains('is-course-up');
+    this.tilt.disabled = auto;
+    this.tilt.setAttribute('aria-checked', String(!!this.ctx.is3d));
+    this.tilt.querySelector('.uw-row-sub').hidden = !auto;
+  }
   renderLayers(groups, extra) {
-    const p = this.panels.layers; if (!p) return;
+    const p = this.layersPanel; if (!p) return;
+    const focused = p.contains(document.activeElement) && document.activeElement;
+    const scroll = p.scrollTop;
     p.innerHTML = '';
+    this.tilt = null;
+    const { outdoor } = this.ctx;
+    if (outdoor?.available) {
+      const toggle = h('button.uw-row.uw-layerrow', { type: 'button', role: 'switch', 'aria-label': 'Outdoor',
+        'aria-checked': String(outdoor.enabled) },
+        h('span.uw-row-main', h('span.uw-row-title', 'Outdoor'), h('span.uw-row-sub', outdoor.network ? 'Trail networks, places and relief' : 'Paths, peaks and shaded relief')),
+        h('span.uw-switch', { 'aria-hidden': 'true' }));
+      const tools = outdoor.controls();
+      toggle.onclick = () => {
+        outdoor.toggle();
+        toggle.setAttribute('aria-checked', String(outdoor.enabled));
+        tools.hidden = !outdoor.enabled;
+      };
+      p.append(toggle, tools);
+    }
+    if (this.layerDialog || this.tracking) {
+      this.tilt = h('button.uw-row.uw-layerrow', { type: 'button', role: 'switch', 'aria-label': '3D view' },
+        h('span.uw-row-main', h('span.uw-row-title', '3D view'), h('span.uw-row-sub', 'Face north to change the tilt')),
+        h('span.uw-switch', { 'aria-hidden': 'true' }));
+      this.tilt.onclick = () => this.ctx.set3d(!this.ctx.is3d);
+      p.append(this.tilt);
+      this.syncTilt();
+    }
     for (const g of groups) {
       p.append(h('div.uw-group', g.title));
       for (const L of g.layers) {
@@ -592,6 +865,13 @@ export class UI {
       }
     }
     if (extra) p.append(extra);
+    p.scrollTop = scroll;
+    if (focused) {
+      const id = focused.dataset.layer;
+      const next = id ? p.querySelector(`[data-layer="${CSS.escape(id)}"]`) :
+        focused.getAttribute('aria-label') === 'Outdoor' ? p.querySelector('[aria-label="Outdoor"]') : this.tilt;
+      next?.focus({ preventScroll: true });
+    }
   }
   layerSub(L) {
     const n = L.data?.features?.length || 0;
@@ -609,7 +889,12 @@ export class UI {
   }
   swatch(L) {
     const c = L.color;
-    if (L.type === 'points') return this.badge(L.emoji || L.data?.features?.[0]?.properties?.emoji, c, 32);
+    if (L.type === 'points') {
+      const features = L.data?.features, first = features?.[0]?.properties;
+      const icon = first?._placeIcon;
+      const mixed = icon && features.some(f => f.properties._placeIcon !== icon);
+      return this.badge(L.emoji || first?.emoji, c, 32, mixed ? 'pin' : icon);
+    }
     const s = h('span.uw-swatch.uw-sw-' + L.type, { 'aria-hidden': 'true' });
     s.style.setProperty('--c', c);
     // data-driven colours ({prop} or per-feature "color"): show up to 4 of the real colours as stripes
@@ -663,6 +948,36 @@ export class UI {
     }
   }
 
+  // The host's Back command and the visible Back button dismiss the same viewer.
+  openMedia({ cls, title, name, opener, action, content, backLabel }) {
+    if (this.mediaViewer) return;
+    const stop = this.root.querySelector('.uw-gps-stop');
+    const back = h('button.uw-scene-back', { type: 'button', 'aria-label': backLabel, onClick: () => this.closeMedia() },
+      svg('chevron'), 'Back');
+    const bar = h('div.uw-scene-bar', back, h('b', name || title),
+      stop ? h('button', { type: 'button', onClick: () => { this.closeMedia(); stop.click(); } }, 'Stop following') : null, action);
+    const dialog = h('dialog.uw-media-view.' + cls, { 'aria-label': title,
+      onKeydown: e => { if (e.key === 'Escape') e.stopPropagation(); },
+      onCancel: e => { e.preventDefault(); this.closeMedia(); } }, bar, content);
+    this.root.append(dialog);
+    this.mediaViewer = { dialog, opener, title };
+    dialog.showModal();
+    back.focus({ preventScroll: true });
+    this.mediaChanged();
+    return dialog;
+  }
+
+  closeMedia() {
+    if (!this.mediaViewer) return;
+    const { dialog, opener } = this.mediaViewer;
+    this.mediaViewer = null;
+    dialog.close();
+    dialog.remove();
+    const target = opener.isConnected ? opener : this.guidanceTarget() || this.root.querySelector('.uw-plan-back');
+    target?.focus({ preventScroll: true });
+    this.mediaChanged();
+  }
+
   // ----- card -----
   showCard(model) {
     const c = this.panels.card; if (!c) { this.card = model; return; }
@@ -678,7 +993,7 @@ export class UI {
     if (model.v2) { this.renderCard2(c, model); this.showTab('card', false); if (!model.refresh) this.ensureOpen(); else this.body.scrollTop = keepScroll; return; }
     const close = h('button.uw-iconbtn.uw-close', { type: 'button', 'aria-label': 'Close' }, svg('close'));
     close.onclick = () => this.ctx.clearSelection();
-    const head = h('div.uw-card-head', this.badge(model.emoji, model.color, 48),
+    const head = h('div.uw-card-head', this.badge(model.emoji, model.color, 48, model.placeIcon),
       h('div.uw-card-titles', h('h2.uw-card-title', model.title), model.subtitle ? h('p.uw-card-sub', model.subtitle) : null), close);
     c.append(head);
     if (model.image) {
@@ -693,18 +1008,7 @@ export class UI {
       c.append(fig);
     }
     if (model.chips?.length) c.append(h('div.uw-chips', model.chips.map((x) => h('span.uw-chip' + (x.kind ? '.uw-chip-' + x.kind : ''), x.text))));
-    if (model.actions?.length) {
-      const row = h('div.uw-actions');
-      for (const a of model.actions) {
-        const b = a.href ? h('a.uw-act', { href: a.href, target: '_blank', rel: 'noopener' }) : h('button.uw-act', { type: 'button' });
-        if (a.pressed != null) b.setAttribute('aria-pressed', String(a.pressed));
-        if (a.primary) b.classList.add('is-primary');
-        b.append(a.icon ? svg(a.icon) : h('span.uw-act-e', a.emoji || ''), h('span', a.label));
-        if (a.onClick) b.addEventListener('click', (e) => { a.onClick(e); });
-        row.append(b);
-      }
-      c.append(row);
-    }
+    this.cardActions(c, model);
     if (model.body) c.append(h('p.uw-text', model.body));
     if (model.score != null) {
       c.append(h('div.uw-score', h('div.uw-score-ring', { style: { '--p': model.score } }, h('span', Math.round(model.score * 100) + '%')),
@@ -722,7 +1026,7 @@ export class UI {
     if (model.nearby?.length) {
       c.append(h('div.uw-group', 'Nearby'));
       for (const n of model.nearby) {
-        const r = h('button.uw-row', { type: 'button' }, this.badge(n.emoji, n.color, 34),
+        const r = h('button.uw-row', { type: 'button' }, this.badge(n.emoji, n.color, 34, n.placeIcon),
           h('span.uw-row-main', h('span.uw-row-title', n.name), h('span.uw-row-sub', n.sub)));
         r.onclick = (e) => this.ctx.select(n.layer, n.id, { from: 'nearby' }, e);
         c.append(r);
@@ -808,7 +1112,7 @@ export class UI {
         const words = [...new Set(l.facts.map((f) => BASIS_TAG[f.basis]).filter(Boolean))];
         if (words.length) parts.push(tag(words.join(', ')));
         // incomplete input data (a fallback, a cap): said on the line itself, never only in a tooltip
-        if (l.caveats?.length) parts.push(' ', h('span.uw-vcav', { title: 'Some of the data behind this line is missing; it may change when complete' }, Question.caveatText(l.caveats)));
+        if (l.caveats?.length) parts.push(' ', h('span.uw-vcav', { title: 'Some of the data behind this line is missing; it may change when complete' }, caveatText(l.caveats)));
         return parts;
       }
       return l.short && l.text.startsWith(l.short) ? [h('b', l.short), l.text.slice(l.short.length)] : [l.text];
@@ -894,7 +1198,8 @@ export class UI {
       }
       body.prepend(h('div.uw-tune-sec', h('div.uw-sub-h', 'Focus'), seg));
     }
-    const fabs = [...this.fabs.querySelectorAll('.uw-fab[data-adjust]')];
+    const fabs = [...this.fabs.querySelectorAll('.uw-fab[data-adjust]')].filter(f =>
+      !f.hidden && !(this.tracking && f.dataset.id === 'uw-reset'));
     if (!fabs.length) return;
     const acts = h('div.uw-actions.uw-tune-map');
     for (const f of fabs) {
@@ -980,11 +1285,12 @@ export class UI {
   }
 
   // ----- dialogs: confirm, intent form, action sheet, info sheet -----
-  dialog({ title, body = [], actions = [], cls = '' }) {
+  dialog({ title, body = [], actions = [], cls = '', focusTitle = false }) {
     this.closeDialog();
     this.hideToasts();
+    const heading = title ? h('h2.uw-dialog-title', title) : null;
     const card = h('div.uw-dialog-card' + (cls ? '.' + cls : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'Dialog' },
-      title ? h('h2.uw-dialog-title', title) : null, ...body);
+      heading, ...body);
     if (actions.length) {
       const row = h('div.uw-dialog-actions');
       for (const a of actions) {
@@ -1001,11 +1307,17 @@ export class UI {
     this.root.append(wrap);
     this.dialogEl = wrap;
     requestAnimationFrame(() => wrap.classList.add('is-in'));
-    setTimeout(() => (card.querySelector('input, select, button.is-primary') || card.querySelector('button'))?.focus({ preventScroll: true }), 30);
+    if (focusTitle && heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    } else {
+      setTimeout(() => (card.querySelector('input, select, button.is-primary') || card.querySelector('button'))?.focus({ preventScroll: true }), 30);
+    }
     return card;
   }
   closeDialog(cancelled) {
     if (!this.dialogEl) return;
+    this.dialogEl.close?.();
     this.dialogEl.remove(); this.dialogEl = null;
     document.removeEventListener('keydown', this.dialogKey, true);
     const f = this.dialogOnCancel; this.dialogOnCancel = null;
@@ -1064,16 +1376,28 @@ export class UI {
     });
   }
   /** ⋯ menu / long-press menu: items [{emoji, label, onClick, href}] */
-  actionSheet(title, items) {
+  actionSheet(title, items, compact = false) {
     const list = h('div.uw-sheetlist');
     for (const it of items) {
       const b = it.href ? h('a.uw-row.uw-menuitem', { href: it.href, target: '_blank', rel: 'noopener noreferrer' }) : h('button.uw-row.uw-menuitem', { type: 'button' });
-      b.append(h('span.uw-menu-e', { 'aria-hidden': 'true' }, it.icon ? svg(it.icon) : it.emoji || '•'), h('span.uw-row-main', h('span.uw-row-title', it.label), it.sub ? h('span.uw-row-sub', it.sub) : null));
+      if (!compact) b.append(h('span.uw-menu-e', { 'aria-hidden': 'true' }, it.icon ? svg(it.icon) : it.emoji || '•'));
+      const label = compact && it.href ? it.label.replace(/ ↗$/, '') : it.label;
+      b.append(h('span.uw-row-main', h('span.uw-row-title', label), it.sub ? h('span.uw-row-sub', it.sub) : null));
+      if (it.pressed != null) b.setAttribute('aria-pressed', String(it.pressed));
+      if (it.pressed) b.append(svg('check'));
+      if (compact && it.href) b.append(h('span', { 'aria-hidden': 'true' }, '↗'));
       if (it.disabled) { b.setAttribute('aria-disabled', 'true'); b.classList.add('is-dim'); }
       b.addEventListener('click', (e) => { if (it.disabled) { e.preventDefault(); return; } this.closeDialog(); it.onClick?.(e); });
       list.append(b);
     }
-    this.dialog({ title, body: [list], actions: [{ label: 'Close', onClick: () => this.closeDialog() }], cls: 'is-menu' });
+    if (!compact) {
+      this.dialog({ title, body: [list], actions: [{ label: 'Close', onClick: () => this.closeDialog() }], cls: 'is-menu' });
+      return;
+    }
+    this.closeDialog();
+    this.hideToasts();
+    this.dialogEl = this.mapDialog('uw-place-menu', title, 'Close', list, () => this.closeDialog());
+    this.dialogEl.showModal();
   }
   infoSheet(title, rows, link) {
     const dl = h('dl.uw-info');
@@ -1087,7 +1411,7 @@ export class UI {
   renderCard2(c, m) {
     const close = h('button.uw-iconbtn.uw-close', { type: 'button', 'aria-label': 'Close' }, svg('close'));
     close.onclick = () => this.ctx.clearSelection();
-    const badge = m.letter ? this.letterChip(m.letter, m.color, 48) : this.badge(m.emoji, m.color, m.context ? 40 : 48);
+    const badge = m.letter ? this.letterChip(m.letter, m.color, 48) : this.badge(m.emoji, m.color, m.context ? 40 : 48, m.placeIcon);
     const heads = (m.headActs || []).map((a) => {
       const b = h('button.uw-headact', { type: 'button', 'aria-label': a.sub ? `${a.label}: ${a.sub}` : a.label }, a.emoji ? h('span', { 'aria-hidden': 'true' }, a.emoji) : null, h('span', a.label));
       if (a.disabled) b.disabled = true;
@@ -1105,6 +1429,9 @@ export class UI {
       head.addEventListener('contextmenu', (e) => { e.preventDefault(); stop(); m.onLongPress(); });
     }
     c.append(head);
+    const gallery = m.media?.photos.length;
+    if (gallery || m.media?.reviews || m.media?.galleryUrl) c.append(placeGallery(this, m.title, m.media));
+    if (m.detail) c.append(m.detail);
     if (m.photo) c.append(m.photo);
     if (m.why?.lines?.length) {
       const box = h('div.uw-why', { 'aria-label': 'Why this fits you' });
@@ -1115,7 +1442,9 @@ export class UI {
       if (m.why.tradeoff) box.append(h('p.uw-tradeoff', m.why.tradeoff));
       c.append(box);
     }
-    if (m.body) c.append(h('p.uw-text.uw-text-sm', m.body));
+    // On short phones keep the trip controls in reach above the descriptive text.
+    const deferBody = gallery && m.tripActions && !m.why?.lines?.length;
+    if (m.body && !deferBody) c.append(h('p.uw-text.uw-text-sm', m.body));
     if (m.chips?.length) c.append(h('div.uw-chips', m.chips.map((x) => h('span.uw-chip' + (x.kind ? '.uw-chip-' + x.kind : ''), x.text))));
     if (m.facts?.length || m.pending?.length || m.outcome) {
       const box = h('div.uw-facts');
@@ -1143,20 +1472,16 @@ export class UI {
       }
       c.append(box);
     }
-    if (m.actions?.length) {
-      const row = h('div.uw-actions');
-      const vis = m.actions.slice(0, 4), rest = [...m.actions.slice(4), ...(m.moreActions || [])];
-      for (const a of vis) row.append(this.actBtn(a));
-      if (rest.length) {
-        const more = h('button.uw-act.uw-act-more', { type: 'button', 'aria-label': 'More actions' }, svg('more'));
-        more.addEventListener('click', () => this.actionSheet(m.title, rest));
-        row.append(more);
-      }
-      c.append(row);
-    }
+    this.cardActions(c, m);
+    if (m.related) c.append(m.related);
+    if (m.body && deferBody) c.append(h('p.uw-text.uw-text-sm', m.body));
     if (m.links?.length) {
       const row = h('div.uw-links');
       for (const l of m.links) {
+        if (l.action) {
+          row.append(h('button.uw-link', { type: 'button', onClick: l.action.onClick }, l.action.label));
+          continue;
+        }
         const a = h('a.uw-link', { href: l.url, target: '_blank', rel: 'noopener noreferrer' }, l.label);
         a.addEventListener('click', () => l.onClick?.());
         row.append(a);
@@ -1166,7 +1491,7 @@ export class UI {
     if (m.nearby?.length) {
       c.append(h('div.uw-group', 'Nearby'));
       for (const n of m.nearby) {
-        const r = h('button.uw-row', { type: 'button' }, this.badge(n.emoji, n.color, 34), h('span.uw-row-main', h('span.uw-row-title', n.name), h('span.uw-row-sub', n.sub)));
+        const r = h('button.uw-row', { type: 'button' }, this.badge(n.emoji, n.color, 34, n.placeIcon), h('span.uw-row-main', h('span.uw-row-title', n.name), h('span.uw-row-sub', n.sub)));
         r.onclick = (e) => this.ctx.select(n.layer, n.id, { from: 'nearby' }, e);
         c.append(r);
       }
@@ -1196,6 +1521,7 @@ export class UI {
       const o = btn.getAttribute('aria-expanded') !== 'true';
       btn.setAttribute('aria-expanded', String(o)); body.hidden = !o;
       (this.openDisc ||= new Set())[o ? 'add' : 'delete'](key);
+      if (this.card?.routeCard && !this.side) this.layout();
     });
     return h('div.uw-discwrap', btn, body);
   }
@@ -1205,11 +1531,28 @@ export class UI {
     b.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
     return b;
   }
+  cardActions(c, m) {
+    if (!m.actions?.length) return;
+    const trip = m.tripActions || m.routeCard;
+    const row = h('div.uw-actions' + (trip ? '.uw-trip-actions' : ''));
+    if (m.routeCard) row.classList.add('uw-route-actions');
+    const limit = m.v2 ? 4 : m.actions.length;
+    const rest = [...m.actions.slice(limit), ...(m.moreActions || [])];
+    for (const a of m.actions.slice(0, limit)) row.append(this.actBtn(a));
+    if (rest.length) {
+      const more = h('button.uw-act.uw-act-more', { type: 'button', 'aria-label': 'More actions', 'aria-haspopup': 'dialog' }, svg('more'));
+      more.addEventListener('click', () => this.actionSheet(m.title, rest, trip));
+      row.append(more);
+    }
+    c.append(row);
+  }
+
   actBtn(a) {
     const b = a.href ? h('a.uw-act', { href: a.href, target: '_blank', rel: 'noopener noreferrer' }) : h('button.uw-act', { type: 'button' });
     if (a.pressed != null) b.setAttribute('aria-pressed', String(a.pressed));
     if (a.primary) b.classList.add('is-primary');
     if (a.intent) b.classList.add('is-intent');
+    if (a.follow) b.classList.add('uw-card-follow');
     if (a.disabled) { b.disabled = true; b.classList.add('is-sent'); }
     b.append(a.icon ? svg(a.icon) : h('span.uw-act-e', a.emoji || ''), h('span', a.label));
     if (a.onClick) b.addEventListener('click', (e) => { a.onClick(e); });
@@ -1270,7 +1613,7 @@ export class UI {
     el.innerHTML = '';
     for (const [c, label] of info.classes) el.append(h('span.uw-lg-i', h('span.uw-lg-sw', { style: { background: c } }), label));
     el.append(h('span.uw-lg-n', info.note));
-    el.setAttribute('aria-label', `Map legend: ${info.classes.map((x) => x[1]).join(', ')}, ${info.note}. Open the map key.`);
+    el.setAttribute('aria-label', `Map legend: ${info.classes.map((x) => x[1]).join(', ')}, ${info.note}. Open ${word(this.ctx.config?.locale || 'en', 'layers')}.`);
     el.onclick = () => this.openSheet('layers');
   }
 
@@ -1287,6 +1630,38 @@ export class UI {
     return b;
   }
   icon(name) { return ICONS[name]; }
+
+  compassHint(button) {
+    const hint = h('div.uw-compass-hint#uw-compass-hint', { role: 'tooltip', hidden: true },
+      h('strong', { 'aria-hidden': 'true' }, button.title),
+      'Ctrl + drag the map sideways to rotate, up or down to tilt.');
+    button.after(hint);
+    let timer;
+    const hide = () => { clearTimeout(timer); hint.hidden = true; };
+    const show = () => { if (!this.tracking && !button.hidden) hint.hidden = false; };
+    button.onpointerenter = e => { if (hint.hidden && e.pointerType === 'mouse' && !e.buttons) timer = setTimeout(show, 350); };
+    button.onfocus = () => { if (button.matches(':focus-visible')) show(); };
+    button.onpointerleave = hint.onpointerleave = e => {
+      if (!button.contains(e.relatedTarget) && !hint.contains(e.relatedTarget) && !button.matches(':focus-visible')) hide();
+    };
+    button.onblur = button.onpointerdown = hide;
+    // Let Escape dismiss just the hint, even when a stop card or route preview is open.
+    window.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || hint.hidden) return;
+      e.stopPropagation();
+      hide();
+    }, true);
+    return (caption) => {
+      hide();
+      if (caption) {
+        button.title = caption;
+        button.removeAttribute('aria-describedby');
+      } else {
+        button.removeAttribute('title');
+        button.setAttribute('aria-describedby', hint.id);
+      }
+    };
+  }
 
   /** put every hint away: a panel, a card, a dialog or another tab is now what the person looks at */
   hideToasts() {

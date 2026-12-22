@@ -62,24 +62,31 @@ const block = (selector, media = null) => {
 const LIGHT = Object.assign({}, ...ALL.filter((r) => r.selector === ':where(:root)' && !r.media).map((r) => decls(r.body)));
 const DARK_MEDIA = '@media (prefers-color-scheme: dark)';
 
-test('instafy light: the starters\' tokens (ink, warm slate, one blue fill, neutral selection, 8 px buttons, 16 px panels)', () => {
-  const want = {
-    '--uw-fg': '#0f172a', '--uw-fg2': '#55524c', '--uw-muted': '#6f6b64', '--uw-line': '#ebe7e2', '--uw-line2': '#d4d0ca',
-    '--uw-accent-fill': '#0066ac', '--uw-accent-hover': '#004f88', '--uw-link': '#0066ac', '--uw-focus': '#0066ac',
-    '--uw-sel-bg': '#f6f3ef', '--uw-sel-fg': '#0f172a', '--uw-sel-ring': '#d4d0ca',
-    '--uw-tab-on-bg': '#ffffff', '--uw-tab-on-fg': '#0f172a', '--uw-good': '#007a55', '--uw-check': '#007a55',
-    '--uw-winner-bg': '#f6f3ef', '--uw-btn-bg': '#f6f3ef', '--uw-btn-fg': '#55524c', '--uw-chip': '#f6f3ef',
-    '--uw-toast-bg': '#262626', '--uw-toast-fg': '#fbfaf7', '--uw-skel': '#f6f3ef',
-    '--uw-radius-sheet': '16px', '--uw-radius-panel': '16px', '--uw-radius-box': '12px', '--uw-radius-btn': '8px',
-    '--uw-radius-input': '12px', '--uw-tab-radius': '8px', '--uw-tab-inset': '4px',
-    // space (Instafy #576): one row inset, and Studio's dialog preset (16 px sides, 512 px, 16 px from the edge)
-    '--uw-inset': '16px', '--uw-dialog-gutter': '16px', '--uw-dialog-max': '512px', '--uw-overlay-clear': '16px',
+// Verify the meaning of the map's public properties against the pinned export in both modes.
+const { base, light, dark } = JSON.parse(fs.readFileSync(path.join(HERE, '../scripts/instafy-tokens.json'), 'utf8'));
+const hex = value => value.replace(/#[A-F0-9]{6}/g, color => color.toLowerCase());
+function checkRoles(css, t) {
+  const roles = {
+    bg: t.surface, 'bg-solid': t.surface, card: t.float, 'map-bg': t.bg, fg: t.fg, fg2: t['fg-2'],
+    muted: t.muted, line: t.line, line2: t['line-strong'], 'accent-fill': t.accent, 'accent-hover': t['accent-hover'],
+    link: t.link, focus: t.focus, 'sel-bg': t.selected, 'sel-fg': t.fg, 'sel-ring': t['line-strong'],
+    'tab-on-bg': t['seg-on'], 'tab-on-fg': t.fg, 'tabs-fill': t['seg-bg'], good: t.ok, check: t.ok,
+    'winner-bg': t.selected, 'btn-bg': t['btn-bg'], 'btn-fg': t['btn-fg'], chip: t.selected,
+    'toast-bg': t['toast-bg'], 'toast-fg': t['toast-fg'], skel: t.skel,
   };
-  for (const [k, v] of Object.entries(want)) assert.equal(LIGHT[k], v, k);
-  assert.match(LIGHT['--uw-font'], /^Inter, system-ui, -apple-system,/);
-  assert.match(LIGHT['--uw-tab-on-shadow'], /0 1px 3px 0 rgb\(0 0 0 \/ 0\.1\)/, 'the selected tab is raised like a .seg option');
-  assert.equal(LIGHT['--uw-bg'], '#ffffff', 'the panel is solid like a page card (no glass taking the map\'s colour)');
-  assert.match(LIGHT['--uw-tabs-fill'], /^color-mix\(in oklch, #f6f3ef 70%, transparent\)$/);
+  for (const [k, v] of Object.entries(roles)) assert.equal(css['--uw-' + k], hex(v), k);
+  assert.ok(css['--uw-tab-on-shadow'].includes(t['shadow-card']));
+}
+
+test('Instafy light controls follow the page theme and the route keeps its own colours', () => {
+  checkRoles(LIGHT, light);
+  const want = {
+    route: '#7044cc', 'route-night': '#9365ef', me: hex(light.check), font: base.font,
+    'radius-sheet': base['r-card'], 'radius-panel': base['r-card'], 'radius-box': base['r-row'],
+    'radius-btn': base['r-btn'], 'radius-input': base['r-row'], 'tab-radius': base['r-btn'], 'tab-inset': base.s1,
+    inset: base.s4, 'dialog-gutter': base.s4, 'dialog-max': '512px', 'overlay-clear': base.s4,
+  };
+  for (const [k, v] of Object.entries(want)) assert.equal(LIGHT['--uw-' + k], v, k);
   // chrome tokens: no pills, no gradients, no cool slate or navy (the drawn ramps are data colours, not chrome)
   for (const [k, v] of Object.entries(LIGHT)) {
     if (/ramp$/.test(k)) continue;
@@ -91,13 +98,8 @@ test('instafy dark: one value list under the device switch and under a dark host
   const DARK_OS = block(':where(html:not([data-uw-host-theme="light"]))', DARK_MEDIA);
   const DARK_HOST = block(':where(html[data-uw-host-theme="dark"]:not([data-uw-theme="neutral"]))');
   assert.deepEqual(DARK_HOST, DARK_OS, 'host-dark and device-dark carry the same values');
-  const want = {
-    '--uw-fg': '#fbfaf7', '--uw-muted': '#b5b0a9', '--uw-line': 'rgba(255, 255, 255, 0.105)', '--uw-line2': 'rgba(255, 255, 255, 0.13)',
-    '--uw-bg': '#1d1d1d', '--uw-bg-solid': '#1d1d1d', '--uw-card': '#262626', '--uw-map-bg': '#141414', '--uw-accent-fill': '#2a72c6',
-    '--uw-link': '#8dc1ff', '--uw-sel-bg': '#2a2a2a', '--uw-tab-on-bg': '#303030', '--uw-good': '#5ee9b5', '--uw-check': '#5ee9b5',
-    '--uw-winner-bg': '#2a2a2a', '--uw-toast-bg': '#2e2e2e', 'color-scheme': 'dark',
-  };
-  for (const [k, v] of Object.entries(want)) assert.equal(DARK_OS[k], v, k);
+  checkRoles(DARK_OS, dark);
+  assert.equal(DARK_OS['color-scheme'], 'dark');
   for (const [k, v] of Object.entries(DARK_OS)) assert.doesNotMatch(v, /linear-gradient|#0d1322|#181c27/i, `${k}: ${v}`);
   // a light host on a dark device gets light controls too
   assert.equal(block(':where(html[data-uw-host-theme="light"]:not([data-uw-theme="neutral"]))')['color-scheme'], 'light');
@@ -190,7 +192,12 @@ test('chrome follows the host theme over the device, and stays light at night un
       if (host) html.dataset.uwHostTheme = host; else delete html.dataset.uwHostTheme;
       if (night) document.querySelector('.uw-root').dataset.look = 'night';
     }, { host, night });
-    await page.waitForTimeout(600); // the sheet fades its background (0.35 s)
+    // Under software rendering the transition can start after a fixed sleep has already elapsed.
+    // getAnimations() flushes the style change and waits only for the sheet's actual colour transition.
+    await page.evaluate(async () => {
+      const transitions = document.querySelector('.uw-sheet').getAnimations();
+      await Promise.all(transitions.filter((a) => a.transitionProperty === 'background-color').map((a) => a.finished));
+    });
     const got = await page.evaluate(() => {
       const html = document.documentElement;
       const cs = getComputedStyle(html);
@@ -204,26 +211,26 @@ test('chrome follows the host theme over the device, and stays light at night un
     return got;
   }
 
-  const lightSheet = 'rgb(255, 255, 255)', darkSheet = 'rgb(29, 29, 29)';
+  const sheet = t => 'rgb(' + t.surface.slice(1).match(/../g).map(pair => parseInt(pair, 16)).join(', ') + ')';
   const deviceDark = await look('plain', 'dark', null);
-  assert.equal(deviceDark.bg, '#1d1d1d'); assert.equal(deviceDark.sheet, darkSheet);
+  assert.equal(deviceDark.bg, hex(dark.surface)); assert.equal(deviceDark.sheet, sheet(dark));
   const hostLight = await look('plain', 'dark', 'light');
-  assert.equal(hostLight.bg, '#ffffff', 'a light Studio on a dark device: light chrome');
-  assert.equal(hostLight.sheet, lightSheet); assert.equal(hostLight.scheme, 'light');
+  assert.equal(hostLight.bg, hex(light.surface), 'a light Studio on a dark device: light chrome');
+  assert.equal(hostLight.sheet, sheet(light)); assert.equal(hostLight.scheme, 'light');
   const hostDark = await look('plain', 'light', 'dark');
-  assert.equal(hostDark.bg, '#1d1d1d', 'a dark Studio on a light device: dark chrome');
-  assert.equal(hostDark.sheet, darkSheet); assert.equal(hostDark.scheme, 'dark');
+  assert.equal(hostDark.bg, hex(dark.surface), 'a dark Studio on a light device: dark chrome');
+  assert.equal(hostDark.sheet, sheet(dark)); assert.equal(hostDark.scheme, 'dark');
   const nightLight = await look('plain', 'light', 'light', true);
-  assert.equal(nightLight.bg, '#ffffff', 'the night map look leaves a light Studio\'s sheet light');
-  assert.equal(nightLight.sheet, lightSheet);
+  assert.equal(nightLight.bg, hex(light.surface), 'the night map look leaves a light Studio\'s sheet light');
+  assert.equal(nightLight.sheet, sheet(light));
   const nightDevice = await look('plain', 'light', null, true);
-  assert.equal(nightDevice.sheet, lightSheet, 'no host, light device: light sheet at night too');
-  if (hostLight.tabRadius) assert.equal(hostLight.tabRadius, '8px', 'the selected tab is an 8 px segmented option');
+  assert.equal(nightDevice.sheet, sheet(light), 'no host, light device: light sheet at night too');
+  if (hostLight.tabRadius) assert.equal(hostLight.tabRadius, base['r-btn']);
 
   // a site's own dark tokens ride the same switch
   assert.equal((await look('custom', 'light', 'dark')).accent, '#fb7185');
-  assert.equal((await look('custom', 'dark', 'light')).accent, '#007acc');
-  assert.equal((await look('custom', 'light', 'light', true)).accent, '#007acc', 'custom dark tokens do not apply at night');
+  assert.equal((await look('custom', 'dark', 'light')).accent, hex(light.check));
+  assert.equal((await look('custom', 'light', 'light', true)).accent, hex(light.check), 'custom dark tokens do not apply at night');
   assert.equal((await look('custom', 'dark', null)).accent, '#fb7185');
 });
 

@@ -42,7 +42,9 @@ export function toPhoto(f, target) {
   if (!thumb) return null;
   const instHost = hostOf(via?.href) || hostOf(thumb);
   const is360 = Number(p['pers:interior_orientation']?.field_of_view) === 360;
-  const heading = Number.isFinite(Number(p['view:azimuth'])) ? Number(p['view:azimuth']) : null;
+  const azimuth = p['view:azimuth'];
+  const heading = (typeof azimuth === 'number' || (typeof azimuth === 'string' && azimuth.trim())) &&
+    Number(azimuth) >= 0 && Number(azimuth) <= 360 ? Number(azimuth) : null;
   const dist = haversine([lng, lat], target);
   const b = bearing([lng, lat], target);
   const captured = p.datetimetz || p.datetime || null;

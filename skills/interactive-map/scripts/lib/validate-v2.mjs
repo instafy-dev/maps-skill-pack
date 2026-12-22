@@ -2,6 +2,7 @@
 // OGDL credit, and the static signal rules S5 / S6 / S7 (ENGINE-SPEC-v0.2 §2.4, §9, §11.3).
 // Shape errors in new keys are errors (v0 sites have none of them). Signal rules are warnings unless --signal.
 import fs from 'node:fs';
+import { streetViewSrc } from '../../starter/engine/street-view-src.mjs';
 import { adapterCredits } from '../adapters/lib/areas.mjs';
 import path from 'node:path';
 import { pointInPolygonGeom } from './util.mjs';
@@ -364,6 +365,18 @@ export function checkV2(ctx) {
         const bad = feats(id).filter((f) => !f?.geometry || !/Point|Polygon|LineString/.test(f.geometry.type || '')).length;
         if (bad) E(byId.get(id).data, '$.features', `${bad} feature(s) in "${id}" have no geometry for link-outs`, '');
       }
+      const scenes = L.streetviewEmbeds;
+      if (scenes !== undefined) {
+        const key = '$.links.streetviewEmbeds';
+        if (!scenes || typeof scenes !== 'object' || Array.isArray(scenes)) E(CFG, key, 'expected a map of layer:id to Street View embed URL', '');
+        else for (const [ref, src] of Object.entries(scenes)) {
+          const [layer, ...id] = ref.split(':');
+          if (!id.length || !byId.has(layer) || featById(layer, id.join(':'))?.geometry?.type !== 'Point')
+            E(CFG, key, 'Street View must reference an existing point: ' + ref, '');
+          if (!streetViewSrc(src)) E(CFG, key, 'invalid Street View embed URL for ' + ref, 'Copy just the src URL from Google Maps → Share → Embed a map.');
+        }
+      }
+      if (L.approach !== undefined && typeof L.approach !== 'boolean') E(CFG, '$.links.approach', 'approach must be true or false', '');
       if (L.lookaround !== undefined && typeof L.lookaround !== 'boolean') E(CFG, '$.links.lookaround', 'lookaround must be true or false', '');
       const d = L.directions;
       if (d !== undefined) {

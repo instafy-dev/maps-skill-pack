@@ -1,26 +1,30 @@
 // map-pack engine (v0). Kit-owned: replaced by `uw.mjs upgrade`. Sites edit map.config.json, style.json and custom.js instead.
 // Loads map.config.json, renders layers with MapLibre (global `maplibregl`), builds the phone-first UI and exposes window.uw.
 import { emit as bridgeEmit, setTitle as bridgeTitle, embedded, post as bridgePost } from './bridge.js';
-import { HostLink, hotkeyOf, locateMessage, stashReload, takeReload, reloadNote } from './host.js';
+import { HostLink, isActivity, hotkeyOf, locateMessage, stashReload, takeReload, reloadNote } from './host.js';
 import { MapResume } from './resume.js';
 import { FollowLink, parseState, encodeView, boxOf, cameraFor, isOwnGesture } from './follow.js';
 import { Locator } from './locate.js';
+import { placeMedia } from './place-media.mjs';
 import { NavHistory } from './nav.js';
-import { UI, mapsLink, walkMinutes } from './ui.js';
-import { Layers, ensureIcon, ensureLetter, handleMissing, RANK } from './layers.js';
-import { applyLabels, applyOverrides, Look, lookFor, ensureTerrainSources, skyFor } from './look.js';
+import { dayWalks, dayStops, routeChoices, runMinutes, runPace } from './day-walk.mjs';
+import { createCourse, FIX_LIFETIME_MS } from './course.mjs';
+import { UI, mapsLink, walkMinutes, dayStopNumbers, routeStats } from './ui.js';
+import { Layers, ensureIcon, ensureLetter, handleMissing, keywordInk, routeColor, RANK } from './layers.js';
+import { applyLabels, applyOverrides, DEM_ATTRIBUTION, Look, lookFor, skyFor } from './look.js';
+import { outdoorLayer, outdoorStyle, loadOutdoor } from './outdoor.mjs';
 import {
   h, clamp, fill, fmtHour, fmtMetric, fmtNum, humanize, inWindow, center, bbox, lineCoords, cumulative, along, distM,
   pointInGeom, round6, debounce, rafThrottle, reducedMotion, prefersDark, timeIcon,
   BASIS, normBasis, fmtDate, fmtAge, fmtMoney, safeUrl, MODE_EMOJI, CAT_COLORS, THEME_COLORS, parseColor, featureName, selectPayload, word,
   pageDescription, kindLabel, sourceLine, uniqueCredits,
 } from './util.js';
-import { Question, guessMetric, mentionLayer, shortName } from './question.js';
+import { guessMetric, mentionLayer, shortName } from './metrics.mjs';
 import { RecordStore, expired, stale, itemFeature, offerGroup } from './records.js';
-import { Bind, NEEDS, coolKey } from './bind.js';
+import { Bind, NEEDS, awaitsFirstPlan, coolKey } from './bind.js';
 import { buildLinks, DEFAULT_SHOW } from './links.js';
-import { Photos } from './photos.js';
 import { signalReport } from './signal.js';
+import { placeIcon } from './place-icons.mjs';
 import { applyTheme } from './theme.js';
 
 window.__uwReady = false;
@@ -32,11 +36,11 @@ window.__uwErrors = window.__uwErrors || [];
 window.__uwEarly = [];
 window.addEventListener('message', (e) => {
   const d = e.data;
-  if (window.__uwEarly && d && typeof d === 'object' && (d.source === 'instafy-host' || d.source === 'instafy-bind') && e.source === window.parent) window.__uwEarly.push(e);
+  if (window.__uwEarly && d && typeof d === 'object' && d.type !== 'shared-location' && (d.source === 'instafy-host' || d.source === 'instafy-bind') && e.source === window.parent) window.__uwEarly.push(e);
 });
 const EMPTY = { type: 'FeatureCollection', features: [] };
-const TOP_KEYS = ['version', 'locale', 'title', 'subtitle', 'view', 'basemap', 'time', 'vibe', 'air', 'layers', 'compare', 'plan', 'notes', 'votes', 'attribution', 'custom', 'css', 'theme', '$schema', 'description',
-  'question', 'verdict', 'links', 'photos', 'bind', 'signal', 'intents', 'missing', 'expect'];
+const TOP_KEYS = ['outdoor', 'version', 'locale', 'title', 'subtitle', 'view', 'basemap', 'time', 'vibe', 'air', 'layers', 'compare', 'plan', 'notes', 'votes', 'attribution', 'custom', 'css', 'theme', '$schema', 'description',
+  'question', 'verdict', 'links', 'photos', 'bind', 'signal', 'intents', 'asked', 'missing', 'expect', 'defaultActivity'];
 const OSM = '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>';
 const OFM = '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>';
 const OMT = '<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>';
@@ -65,22 +69,28 @@ const hostLink = new HostLink({
   emit: (type, payload) => E.emit(type, payload),
   onLayout: (L) => {
     if (!E.ui) return;
-    const prevBottom = E.ui.hostInsets.bottom;
+    const previous = E.ui.hostInsets;
     E.ui.hostInsets = { ...L.insets };
     E.ui.layout();
     syncMapSize();
     if (E.map && E.booted) layoutNotes();
+    // A side panel has no sheet snap to refit the camera when host bars
+    // change after rotation. A stationary rider may get no further GPS fix.
+    if (E.ui.side && tracking && Object.keys(L.insets).some(key => L.insets[key] !== previous[key])) fitTracking();
     // the host's composer / chat sheet grew: keep the selected place in the part of the map that is still visible
-    if (E.map && E.booted && L.insets.bottom !== prevBottom && E.sel) { const S = E.layers?.byId.get(E.sel.layer), f = S?.byFid.get(E.sel.id), c = f && E.layers.featureCenter(S, f); if (c) reveal(c); }
+    if (group?.active) group.reframe();
+    else if (E.map && E.booted && !E.camOnMe && !tracking && L.insets.bottom !== previous.bottom && E.sel) { const S = E.layers?.byId.get(E.sel.layer), f = S?.byFid.get(E.sel.id), c = f && E.layers.featureCenter(S, f); if (c) reveal(c); }
     else refitFirstView();
   },
   // answers to "Show my location" from a host that locates for us (caps.location "host", locate.js)
   onLocation: (d) => locator.receive(d),
+  onSharedLocation: receiveSharedLocation,
+  onDraft: (result) => finishDraft(result),
   // follow mode: present / apply-view / apply-tap (follow.js)
   onFollow: hostFollow,
   onResume: (d, origin) => resume.start(d, origin),
 }).start();
-E.hostLayout = (d) => hostLink.accept(d);
+E.hostMessage = (d) => hostLink.accept(d);
 // follow mode (Instafy docs/Follow-Mode.md): while the host says "present", the view goes out at most 10 times a second; a
 // follower's copy applies the presenter's view. Views go only to the host that asked (never "*" once it is known).
 const follow = new FollowLink({
@@ -90,22 +100,37 @@ const follow = new FollowLink({
   send: (msg, origin) => bridgePost(msg, origin || hostLink.origin || '*'),
 });
 E.follow = follow;
-E.hostFollow = (d) => hostFollow(d, null);
 // the person's own gestures on the site (a follower stops following); moves during a drag keep the quiet window open
 for (const t of ['pointerdown', 'wheel', 'touchstart', 'keydown']) document.addEventListener(t, (e) => { if (isOwnGesture(e)) follow.touched(true); }, { capture: true, passive: true });
 for (const t of ['pointermove', 'touchmove']) document.addEventListener(t, (e) => { if (e.isTrusted !== false && (e.type === 'touchmove' || e.buttons)) follow.touched(false); }, { capture: true, passive: true });
 // "Show my location": the host's broker when its layout says caps.location "host", else the browser (locate.js).
-// The position only moves the "me" dot; it is never emitted to the bridge.
+// Location fixes stay out of the bridge. Only an explicit route update sends a fix to OSRM.
 const locator = new Locator({
   win: window, link: hostLink,
   onFix: (pos, info) => showMe(pos, info),
-  onError: (kind) => E.ui?.toast(locateMessage(kind), 5000),
+  onError: (kind, { id }) => {
+    if (tracking && tracking.id === id) stopTracking();
+    if (id === locateOnce) { locateOnce = null; removeMe(); }
+    // Studio already shows platform-specific instructions for a denied request.
+    // Leave browser errors (numeric codes) and other hosts' notices intact.
+    if (kind === 'denied' && hostLink.name === 'studio') return E.ui?.hideToasts();
+    if (kind === 'stopped' && group) {
+      return E.ui?.toast('GPS is off for this site. Open Group or the location menu in Studio to allow it again.', 5000);
+    }
+    E.ui?.toast(locateMessage(kind), 5000);
+  },
+  onStop: ({ id }) => { if (tracking?.id === id) stopTracking(); },
+  onWeakSignal: (id) => { if (tracking?.id === id) staleFix(); },
 });
 E.locator = locator;
-// the same answers handed over the host's MessagePort or uw.ingest (bind.js)
-E.hostLocation = (d) => locator.receive(d);
 // leaving the page ends any watch, so a host never keeps locating for a page that is gone
-window.addEventListener('pagehide', () => locator.stopAll());
+window.addEventListener('pagehide', () => {
+  receiveSharedLocation(null);
+  stopTracking(false);
+  locator.stopAll();
+  locateOnce = null;
+  removeMe();
+});
 // keys typed inside a cross-origin frame never reach the host: forward its shortcuts (⌘\ chat, F6 focus)
 document.addEventListener('keydown', (e) => {
   if (!embedded()) return;
@@ -136,7 +161,15 @@ E.emit = (type, payload = {}) => {
 const voteKey = () => 'uw-votes:' + location.pathname + ':' + (E.config?.title || '');
 function localVotes() { try { return JSON.parse(localStorage.getItem(voteKey()) || '{}'); } catch { return {}; } }
 function saveVotes(v) { try { localStorage.setItem(voteKey(), JSON.stringify(v)); } catch { /* private mode */ } }
-function voteInfo(id) {
+function canVote(L, id) {
+  const { plan, compare, votes } = E.config;
+  if (routeChoices(plan)) return false;
+  if (E.Q && ['choose-one', 'find-place'].includes(E.Q.kind)) return E.Q.isOption(L.id, id);
+  if ((votes && typeof votes === 'object') || compare?.layer === L.id || E.Q?.isOption(L.id, id)) return true;
+  return !plan && E.Q?.kind !== 'plan-route' && L.type !== 'route';
+}
+function voteInfo(L, id) {
+  if (!canVote(L, id)) return null;
   const cfg = (E.config.votes || {})[id] || {};
   const mine = localVotes()[id] || null;
   const up = [...(cfg.up || [])], down = [...(cfg.down || [])];
@@ -163,6 +196,10 @@ let navHome = null, navTimer = null;
 function navDescribe(st) {
   const tabLabel = (id) => { const b = [...(E.ui?.tabsEl?.children || [])].find((x) => x.dataset.tab === id); return b?.textContent || id; };
   const place = (sel) => {
+    if (sel?.layer === outdoorLayer) {
+      const feature = E.outdoor?.network?.get(sel.id);
+      if (feature) return { layer: 'Outdoor', name: E.outdoor.network.title(feature.properties) };
+    }
     const L = sel && E.layers?.byId.get(sel.layer), f = L?.byFid.get(String(sel.id));
     return f ? { layer: L.title || L.id, name: displayName(f.properties) || String(sel.id) } : null;
   };
@@ -170,7 +207,7 @@ function navDescribe(st) {
   const p = st.card ? place(st.sel) : null;
   if (p) return { segments: [p.layer, p.name], title: p.name };
   if (st.tab === 'plan' && st.day != null && days[st.day]) {
-    const n = `Day ${st.day + 1}`;
+    const n = routeChoices(E.config.plan) ? days[st.day].title : `Day ${st.day + 1}`;
     return { segments: [tabLabel('plan'), n], title: days[st.day].title || n };
   }
   const q = place(st.sel);
@@ -180,6 +217,13 @@ function navDescribe(st) {
 }
 function navApply(st) {
   if (!E.ui) return;
+  // Studio's Back can restore a day whose starting point was selected without a card.
+  // Show the whole day instead of flying to that one point.
+  if (!st.card && st.tab === 'plan' && st.day === E.day && E.ui.planStopDay) {
+    showPlanDay();
+    if (st.sel) select(st.sel.layer, st.sel.id, { card: false, fly: false, base: true });
+    return;
+  }
   if (st.day != null && st.day !== E.day && E.config?.plan?.days?.length) setDay(st.day);
   if (st.sel) {
     const same = E.sel && E.sel.layer === st.sel.layer && String(E.sel.id) === st.sel.id;
@@ -188,11 +232,21 @@ function navApply(st) {
   } else if (E.sel || E.pin) clearSelection();
   if (st.tab && E.ui.panels[st.tab]) E.ui.showTab(st.tab, false);
 }
+// A temporary viewer takes Back first without adding a place or a provider URL to history.
+function currentPage(page) {
+  return E.ui?.mediaViewer ? { ...page, title: E.ui.mediaViewer.title, canGoBack: true, canGoForward: false } : page;
+}
+function navigate(dir) {
+  if (!E.ui?.mediaViewer) return nav.go(dir);
+  if (dir !== 'back') return false;
+  E.ui.closeMedia();
+  return true;
+}
 const nav = new NavHistory({
   describe: navDescribe,
   apply: navApply,
   read: navState,
-  emit: (type, payload) => E.emit(type, payload),
+  emit: (type, payload) => E.emit(type, currentPage(payload)),
   siteTitle: () => E.config?.title || document.title,
 });
 function navChanged() {
@@ -220,15 +274,22 @@ function stateParts() {
   if (E.Q?.lens) parts.push('l=' + enc(E.Q.lens));
   if (E.Q && Object.keys(E.Q.user).length) parts.push('w=' + enc(Object.entries(E.Q.user).map(([k, x]) => `${k}:${x}`).join(',')));
   if (E.day != null) parts.push('d=' + (E.day + 1));
+  if (E.day != null && E.sel && !E.ui.card) parts.push('card=0');
   return parts;
 }
 const writeHashSoon = debounce(() => {
   if (!E.map || !E.layers) return;
-  const c = E.map.getCenter(), parts = stateParts();
-  const b = Math.round(E.map.getBearing()), p = Math.round(E.map.getPitch());
-  parts.push('@=' + [c.lng.toFixed(5), c.lat.toFixed(5), E.map.getZoom().toFixed(2)].join(',') + (b || p ? ',' + b + ',' + p : ''));
-  const s = '#' + parts.join('&');
-  if (s !== location.hash) history.replaceState(null, '', s);
+  // A generated placeholder has no meaningful view yet. Its wide camera would prevent the
+  // first real plan fitting itself after the host reloads. Keep links and deliberate pans.
+  if (E.untouchedStarter && !E.viewTouched && !E.sel && !E.pin && !location.hash) return;
+  const parts = stateParts();
+  // The map centre can identify a GPS fix even when the sheet offsets it. Never put it in a link or history.
+  if (!privateCamera()) {
+    const c = E.map.getCenter(), b = Math.round(E.map.getBearing()), p = Math.round(E.map.getPitch());
+    parts.push('@=' + [c.lng.toFixed(5), c.lat.toFixed(5), E.map.getZoom().toFixed(2)].join(',') + (b || p ? ',' + b + ',' + p : ''));
+  }
+  const s = parts.length ? '#' + parts.join('&') : '';
+  if (s !== location.hash) history.replaceState(null, '', s || location.pathname + location.search);
 }, 300);
 // every state change writes the hash; a presenter's view goes out with it (follow.js throttles)
 const writeHash = Object.assign(() => { writeHashSoon(); follow.changed(); }, { flush: () => writeHashSoon.flush() });
@@ -261,8 +322,8 @@ function visibleRect() {
 function viewSnapshot(o = {}) {
   if (!E.map || !E.layers || !E.ui || !E.booted) return null;
   let cam = null;
-  // the camera sits on the presenter's own position (after "Show my location", until they pan): it stays home
-  if (!(E.camOnMe && !o.location)) {
+  // A location watch is private even when the presenter has panned away from the latest fix.
+  if (!privateCamera(o.location)) {
     const r = visibleRect(), c = E.map.unproject([(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2]);
     cam = { b: boxOf({ center: [c.lng, c.lat], zoom: E.map.getZoom(), width: r.width, height: r.height }), br: E.map.getBearing(), pi: E.map.getPitch() };
   }
@@ -300,6 +361,7 @@ function applyView(v, o = {}) {
   // a phone sheet and a desktop side panel are different layouts: each keeps its own snap
   if (!E.ui.side && v.lay === 'sheet' && v.snap && E.ui.snap !== v.snap) E.ui.setSnap(v.snap, !!o.smooth);
   if (v.cam) {
+    pauseTracking();
     const r = visibleRect(), cam = cameraFor(v.cam.b, { width: r.width, height: r.height });
     zeroPadding();
     const opts = { center: cam.center, zoom: cam.zoom, bearing: v.cam.br, pitch: v.cam.pi, offset: visOffset() };
@@ -345,7 +407,7 @@ function fit(b, o = {}) {
   const map = E.map;
   zeroPadding();
   const P = pad(), x = o.extra || 0;
-  const padding = { top: P.top + x, right: P.right + x, bottom: P.bottom + x + (o.extraBottom || 0), left: P.left + x };
+  const padding = { top: Math.max(P.top, o.minTop || 0) + x, right: P.right + x, bottom: P.bottom + x + (o.extraBottom || 0), left: P.left + x };
   let cam = null;
   try { cam = map.cameraForBounds(b, { padding, maxZoom: o.maxZoom ?? 16.5, bearing: o.bearing ?? map.getBearing() }); } catch { cam = null; }
   const pitch = o.pitch ?? map.getPitch(), duration = reducedMotion() ? 0 : (o.duration ?? 900);
@@ -354,7 +416,9 @@ function fit(b, o = {}) {
     return map.easeTo({ center: c, offset: visOffset(), pitch, duration, essential: false });
   }
   const opts = { center: cam.center, zoom: cam.zoom, bearing: cam.bearing ?? map.getBearing(), pitch, duration, essential: false };
-  return duration ? map.flyTo(opts) : map.jumpTo(opts);
+  // The fit of a temporary route can reveal a private fix, even if Stop interrupts the flight.
+  const event = o.private ? { uwMe: true } : { uwPublic: true };
+  return duration ? map.flyTo(opts, event) : map.jumpTo(opts, event);
 }
 /** view.bounds, grown to include every option of the question (the answer must be on screen, never under the sheet) */
 function homeBounds() {
@@ -391,11 +455,12 @@ function flyTo(target, o = {}) {
   }
   zeroPadding();
   const dur = reducedMotion() ? 0 : 900;
-  if (Array.isArray(target)) return map.flyTo({ center: target, zoom: Math.max(map.getZoom(), 15), offset: visOffset(), duration: dur, essential: false });
+  // MapLibre's reduced-motion flyTo uses jumpTo, which ignores the panel offset.
+  const move = options => !dur ? map.easeTo({ ...options, duration: 0 }) : map.flyTo(options);
+  if (Array.isArray(target)) return move({ center: target, zoom: Math.max(map.getZoom(), 15), offset: visOffset(), duration: dur, essential: false });
   const t = { ...target };
   if (t.padding) { console.warn('[map] uw.flyTo: "padding" is ignored (the engine keeps the camera clear of the panel itself)'); delete t.padding; }
-  if (reducedMotion()) t.duration = 0;
-  return map.flyTo({ offset: visOffset(), duration: dur, essential: false, ...t });
+  return move({ offset: visOffset(), duration: dur, essential: false, ...t });
 }
 /** The camera as a comparable key (centre, zoom, bearing, pitch). */
 function camKey() {
@@ -410,7 +475,7 @@ function camKey() {
  * the first view set); a link's own view (#at=) is never redone.
  */
 function refitFirstView() {
-  if (!E.map || !E.firstView || E.viewTouched || E.sel || E.ui.card || E.camOnMe) return;
+  if (!E.map || !E.firstView || E.viewTouched || E.sel || E.ui.card || E.camOnMe || group?.active) return;
   if (camKey() !== E.firstView) { E.firstView = null; return; }
   resume.fitting = true;
   try { home(false); } finally { resume.fitting = false; }
@@ -438,15 +503,25 @@ function selLayersReady() {
     layout: { 'icon-image': ['get', '_icon'], 'icon-size': 1.32, 'icon-allow-overlap': true, 'icon-ignore-placement': true,
       'text-field': ['get', '_label'], 'text-font': ['Noto Sans Bold'], 'text-size': 13.5, 'text-anchor': 'top', 'text-offset': ['literal', [0, 2.05]],
       'text-allow-overlap': true, 'text-ignore-placement': true },
-    paint: { 'text-color': '#0f172a', 'text-halo-color': 'rgba(255,255,255,0.97)', 'text-halo-width': 2 } }, 152);
+    paint: { 'text-color': '#0f172a', 'text-halo-color': 'rgba(255,255,255,0.97)', 'text-halo-width': 2,
+      'text-translate-anchor': 'viewport', 'text-translate-transition': { duration: 0 } } }, 152);
   Ls.themed('uw--sel-icon', 'text-color', '#0f172a', '#f8fafc');
   Ls.themed('uw--sel-icon', 'text-halo-color', 'rgba(255,255,255,0.97)', 'rgba(13,19,34,0.95)');
+  // Reuse route arrows and casing without registering the viewer's route as site data.
+  // Saved hiking tracks never reroute. Even an empty source would credit the street router.
+  if (E.config.plan?.kind !== 'hikes' && E.config.plan?.days?.some(d => d.route)) {
+    const temp = Ls.defaults({ id: '-reroute', type: 'route', selectable: false, style: { color: THEME_COLORS.route },
+      attribution: 'Routing: OSRM (FOSSGIS) · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Fix the map</a>' });
+    temp.data = EMPTY;
+    Ls.add_route(temp);
+    // Each replacement inherits its source route's day and night colours, including older walk and letter styles.
+    Ls.own.push({ id: 'uw--reroute', prop: 'line-color', fn: (k) => ['get', k === 'n' ? '_color_n' : '_color'] });
+  }
   // walk animation
   map.addSource('uw--walk', { type: 'geojson', data: EMPTY });
   Ls.addMapLayer({ id: 'uw--walk-trail', type: 'line', source: 'uw--walk', filter: ['==', ['geometry-type'], 'LineString'],
     layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': THEME_COLORS.walk, 'line-width': 7, 'line-opacity': 0.95 } }, 158);
-  Ls.themed('uw--walk-trail', 'line-color', THEME_COLORS.walk, THEME_COLORS.walkNight);
-  const walker = ensureIcon(map, '🚶', THEME_COLORS.walk, 34, true);
+  const walker = ensureIcon(map, '🚶', THEME_COLORS.walk, 34, true, placeIcon(E.theme, { emoji: '🚶' }));
   Ls.addMapLayer({ id: 'uw--walk-dot', type: 'symbol', source: 'uw--walk', filter: ['==', ['geometry-type'], 'Point'],
     layout: { 'icon-image': walker, 'icon-allow-overlap': true, 'icon-ignore-placement': true } }, 160);
 }
@@ -477,42 +552,98 @@ function startPulse() {
 
 function setSelFeature(L, f) {
   const map = E.map;
-  if (!f) { map.getSource('uw--sel')?.setData(EMPTY); return; }
+  layoutNotes();
+  if (!f || tracking?.replacement === f) { map.getSource('uw--sel')?.setData(EMPTY); return; }
   const p = f.properties;
   const geom = L.type === 'legs' ? { type: 'LineString', coordinates: p._arc } : f.geometry;
   const props = { _color: p._color || L.color, _label: '' };
-  if (geom.type === 'Point' && p._icon) { props._icon = p._icon; props._label = displayName(p); }
+  if (geom.type === 'Point' && p._icon) {
+    props._icon = p._icon; props._label = displayName(p);
+    if (props._label) E.sel.label = { at: geom.coordinates, name: String(props._label) };
+  }
   map.getSource('uw--sel').setData({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: geom, properties: props }] });
 }
 
 function clearSelState() {
+  E.outdoor?.network?.preview.clear();
   const s = E.sel;
   if (!s) return;
+  if (s.layer === outdoorLayer) E.outdoor.cards?.clear();
   const L = E.layers.byId.get(s.layer);
   if (L && L.type === 'points') { try { E.map.setFeatureState({ source: L.sources[0], id: s.id }, { selected: false }); } catch { /* */ } }
   if (L) E.map.setGlobalStateProperty('sel_' + L.id, null);
 }
 
+// Return to the same part of a long day when a stop card or its preview closes.
+// Don't recall a location-centred view, or undo a pan the person made with the card open.
+function rememberPlanView(tab = 'plan') {
+  const ui = E.ui;
+  if (ui.tab !== tab || ui.card) return null;
+  const camera = privateCamera() || E.map.isMoving() ? null : { center: E.map.getCenter(), zoom: E.map.getZoom() };
+  const button = ui.panels[tab]?.contains(document.activeElement) ? document.activeElement : null;
+  return { tab, day: E.day, side: ui.side, snap: ui.snap, scroll: ui.body.scrollTop, button, camera };
+}
+function restorePlanView(view) {
+  const ui = E.ui;
+  if (!view || ui.tab !== view.tab || ui.card || view.day !== E.day || view.side !== ui.side) return;
+  if (!ui.side || ui.mountedPlan) ui.setSnap(view.snap);
+  ui.body.scrollTop = view.scroll;
+  view.button?.focus({ preventScroll: true });
+  if (view.camera && !E.camOnMe) E.map.easeTo({ ...view.camera, duration: reducedMotion() ? 0 : 300 });
+}
+
+function selectOutdoor(id, o) {
+  const { network, cards } = E.outdoor;
+  const f = network?.get(id);
+  if (!f) return false;
+  resume.selection.clear();
+  const planView = E.sel?.planView || rememberPlanView();
+  if (o.fly !== false) pauseTracking();
+  stopWalk(); removePin(true); clearSelState(); setSelFeature(null);
+  cancelAnimationFrame(pulseRaf);
+  const kind = f.properties.kind;
+  if (kind === 'hiking' || kind === 'cycling') network.modesOn.add(kind);
+  if (!E.outdoor.enabled) E.outdoor.toggle(); else network.apply(true);
+  renderLayersTab();
+  E.sel = { layer: outdoorLayer, id, planView };
+  cards.show(f, o.hits);
+  E.ui.revealMap('half');
+  if (o.fly !== false) {
+    if (o.point) reveal(o.point);
+    else if (o.from !== 'map') {
+      if (f.geometry.type === 'Point') flyTo({ center: f.geometry.coordinates, zoom: Math.max(E.map.getZoom(), 15) });
+      else flyTo(bbox(f.geometry), { extra: 14, maxZoom: 16 });
+    }
+  }
+  writeHash();
+  navChanged();
+  return true;
+}
+
 // Only UI handlers pass an actual event. The public uw.select options cannot mark a pick as a gesture.
 function select(layerId, id, o = {}, event) {
+  if (layerId === outdoorLayer) return selectOutdoor(id, o);
   const L = E.layers.byId.get(layerId);
   id = id == null ? id : String(id);
   const f = L?.byFid.get(id);
   if (!f) { console.warn(`[map] select: no feature ${layerId}:${id}`); return false; }
+  if (o.fly !== false) pauseTracking();
   stopWalk(); removePin(true);
   clearSelState();
   // v0: selecting a hidden layer turns it on. With a question, a hidden context layer stays hidden: the selection
   // layer shows the one feature (selected features are always shown)
   if (!L.visible && !E.Q) setLayerVisible(L.id, true, { reveal: true });
   E.sel = { layer: L.id, id, point: f.geometry.type === 'Point' && L.type !== 'grid', size: L.tier === 'option' ? 40 : L.size };
-  if (L.type === 'points') E.map.setFeatureState({ source: L.sources[0], id }, { selected: true });
+  if (o.from === 'plan') E.sel.planView = rememberPlanView();
+  if (o.from === 'list' && E.ui.layerDialog) E.sel.planView = rememberPlanView('places');
+  if (L.type === 'points' && !o.base) E.map.setFeatureState({ source: L.sources[0], id }, { selected: true });
   E.map.setGlobalStateProperty('sel_' + L.id, id);
-  setSelFeature(L, f);
-  startPulse();
+  if (o.base) { cancelAnimationFrame(pulseRaf); setSelFeature(null); }
+  else { setSelFeature(L, f); startPulse(); }
   if (E.Q) { revealFor(L, f); applyBudgets(); }
   if (L.type === 'grid') showCellCard(L, f, null);
   else if (L.verdict && o.card !== false) showAreaCard(L, f);
-  else if (o.card !== false) showFeatureCard(L, f);
+  else if (o.card !== false) showFeatureCard(L, f, { trails: o.trails });
   if (o.fly !== false) E.ui.revealMap('half');
   const c = E.layers.featureCenter(L, f);
   // a point with its own walk area (isochrone linkedTo its layer): show the whole area, not just the pin
@@ -528,13 +659,14 @@ function select(layerId, id, o = {}, event) {
 }
 function clearSelection(o = {}) {
   resume.selection.clear();
-  const had = E.sel || E.pin;
+  const had = E.sel || E.pin, planView = E.ui.card && E.sel?.planView;
   clearSelState();
   E.sel = null; cancelAnimationFrame(pulseRaf);
   setSelFeature(null);
   removePin(true);
   if (E.reveal) { clearReveal(); renderLayersTab(); }
   E.ui.hideCard();
+  if (!o.silent) restorePlanView(o.showDay && planView ? { ...planView, snap: 'half', camera: null } : planView);
   if (had && !o.silent) E.emit('clear', {});
   writeHash();
   navChanged();
@@ -572,9 +704,15 @@ function barFor(L, key, v, m) {
   return { len: clamp(len, 0, 1), color: goodColor(g) };
 }
 
-function voteChips(id) {
-  const v = voteInfo(id);
-  return [...v.up.map((n) => ({ text: `👍 ${n}`, kind: 'up' })), ...v.down.map((n) => ({ text: `👎 ${n}`, kind: 'down' }))];
+function cardVotes(L, id) {
+  const v = voteInfo(L, id);
+  if (!v) return { actions: [], chips: [] };
+  const actions = [
+    { emoji: '👍', label: v.mine === 'up' ? 'Picked' : 'Pick', pressed: v.mine === 'up', onClick: () => vote(L, id, 'up') },
+    { emoji: '👎', label: 'Nope', pressed: v.mine === 'down', onClick: () => vote(L, id, 'down') },
+  ];
+  const chips = [...v.up.map(n => ({ text: `👍 ${n}`, kind: 'up' })), ...v.down.map(n => ({ text: `👎 ${n}`, kind: 'down' }))];
+  return { actions, chips };
 }
 
 /** Routes / walk areas that belong to a feature: { route: {layer,id,mode}, area: {layer,id,minutes,mode} } (either may be null). */
@@ -582,7 +720,13 @@ function findWalk(L, f) {
   const id = f.properties.id, ls = E.layers.list, out = { route: null, area: null };
   const modeOf = (R, fid) => { const x = fid != null ? R.byFid.get(String(fid)) : R.data.features[0]; return x?.properties?.mode || null; };
   if (L.type === 'route') { if (L.def.animate !== false) out.route = { layer: L.id, id, mode: f.properties.mode || null }; return out; }
-  if (f.properties.route && E.layers.byId.get(f.properties.route)) { const R = E.layers.byId.get(f.properties.route); out.route = { layer: R.id, mode: modeOf(R) }; }
+  if (f.properties.route && E.layers.byId.get(f.properties.route) && E.layers.byId.get(f.properties.route).def.animate !== false) { const R = E.layers.byId.get(f.properties.route); out.route = { layer: R.id, mode: modeOf(R) }; }
+  // Multiple walks often start at the same hotel. Use the actual day before searching by start id.
+  const day = E.config.plan?.days?.[E.day];
+  if (!out.route && day?.route && day.focus?.layer === L.id && String(day.focus.id) === id) {
+    const R = E.layers.byId.get(day.route), x = dayRouteFeature(day);
+    if (x && R.def.animate !== false) out.route = { layer: R.id, id: x.properties.id, mode: x.properties.mode };
+  }
   for (const R of ls) {
     if (out.route) break;
     if (R.type !== 'route' || R.error || R.def.animate === false) continue;
@@ -591,7 +735,7 @@ function findWalk(L, f) {
   }
   if (!out.route) {
     const day = (E.config.plan?.days || []).find((d) => d.route && d.focus && d.focus.layer === L.id && String(d.focus.id) === id);
-    if (day && E.layers.byId.get(day.route)) { const R = E.layers.byId.get(day.route), x = dayRouteFeature(day); out.route = { layer: R.id, id: x?.properties.id, mode: x?.properties.mode || modeOf(R) }; }
+    if (day && E.layers.byId.get(day.route) && E.layers.byId.get(day.route).def.animate !== false) { const R = E.layers.byId.get(day.route), x = dayRouteFeature(day); out.route = { layer: R.id, id: x?.properties.id, mode: x?.properties.mode || modeOf(R) }; }
   }
   for (const A of ls) {
     if (A.type !== 'areas' || A.linkedTo !== L.id || A.error) continue;
@@ -603,8 +747,9 @@ function findWalk(L, f) {
   }
   return out;
 }
-const isBike = (mode) => /bike|bicycle|cycl/.test(String(mode || ''));
-const walkLabel = (mode) => (isBike(mode) ? ['🚲', 'Ride it'] : /car|driv/.test(String(mode || '')) ? ['🚗', 'Drive it'] : ['🚶', 'Walk it']);
+const isBike = (mode) => /^(?:bike|bicycle|bicycling|cycle|cycling)$/i.test(String(mode || ''));
+const walkLabel = mode => mode === 'run' ? ['🏃', 'Preview run', 'run'] : isBike(mode) ? ['🚲', 'Preview ride', 'ride'] :
+  /car|driv/.test(String(mode || '')) ? ['🚗', 'Drive it', 'drive'] : ['🚶', 'Preview walk', 'walk'];
 /** The route feature a plan day means: the one that starts at (or is "for") the day's focus, else the first line. */
 function dayRouteFeature(d) {
   const R = d?.route && E.layers.byId.get(d.route); if (!R || R.error) return null;
@@ -613,15 +758,46 @@ function dayRouteFeature(d) {
     || R.data.features.find((x) => /Line/.test(x.geometry.type)) || null;
 }
 
+// Use the active day's actual line. A mixed trip can visit the same place on foot and by bike.
+function routeTravelMode(route) {
+  if (!['LineString', 'MultiLineString'].includes(route?.geometry?.type)) return undefined;
+  const mode = route.properties.mode;
+  return mode === 'foot' || mode === 'run' ? 'walking' : isBike(mode) ? 'bicycling' : undefined;
+}
+
+// A route is a line, so a link to its centre cannot open the planned ride.
+// Only offer GPS when the selected line is the one the active day will follow.
+function tripRouteCard(L, f, title) {
+  if (L.type !== 'route' || !E.config.plan?.days?.length || E.config.plan.kind === 'hikes') return null;
+  if (E.config.compare?.layer === L.id || E.Q?.isOption(L.id, f.properties.id)) return null;
+  const p = f.properties, day = E.config.plan.days[E.day];
+  const [emoji, label] = walkLabel(p.mode);
+  const actions = [];
+  if (L.def.animate !== false) actions.push({ label, primary: true, onClick() {
+    clearSelection({ silent: true });
+    walk(L.id, p.id);
+  } });
+  if (routeTravelMode(f) && day?.route === L.id && dayRouteFeature(day) === f) {
+    actions.push({ label: 'Follow me', follow: true, onClick() {
+      clearSelection({ silent: true });
+      startTracking();
+    } });
+  }
+  actions.push({ icon: 'share', label: 'Share', onClick: () => share(title) });
+  const stats = routeStats(p);
+  return { actions, subtitle: stats ? 'Est. ' + stats : '', icon: placeIcon(E.theme, { ...p, emoji: p.emoji || emoji }, L.def.emoji) };
+}
+
 function showFeatureCard(L, f, o = {}) {
   if (E.v2) return showFeatureCard2(L, f, o);
   const p = f.properties, card = L.def.card || {};
   const title = displayName(p) || L.title;
+  const line = tripRouteCard(L, f, title);
   let subtitle = card.subtitle ? fill(card.subtitle, p) : [kindLabel(p.kind), p.area].filter(Boolean).join(' · ');
   const local = p.name && p.name !== title ? p.name : '';
   if (local && !subtitle.includes(local)) subtitle = subtitle ? `${local} · ${subtitle}` : local;
   const chips = [];
-  if (L.type !== 'legs' && (L.type === 'route' || p.duration_min != null || p.distance_km != null)) {
+  if ((!line?.subtitle || subtitle) && L.type !== 'legs') {
     if (p.duration_min != null) chips.push({ text: `⏱ ${Math.round(p.duration_min)} min` });
     if (p.distance_km != null) chips.push({ text: `📏 ${p.distance_km} km` });
   }
@@ -629,7 +805,8 @@ function showFeatureCard(L, f, o = {}) {
   // the open window only matters with the time slider on, and the opening-hours chip already says it
   if (E.config.time?.enabled && p.time_from != null && p.time_to != null && !p.opening_hours) chips.push({ text: `${timeIcon(p.time_from)} ${fmtHour(p.time_from)}–${fmtHour(p.time_to)}`.trim() });
   if (p.opening_hours) chips.push({ text: `🕒 ${p.opening_hours}` });
-  chips.push(...voteChips(p.id));
+  const votes = cardVotes(L, p.id);
+  chips.push(...votes.chips);
   // metric bars
   const keys = [...(card.fields || [])];
   if (E.config.compare?.layer === L.id) for (const m of E.config.compare.metrics || []) if (!keys.includes(m.key)) keys.push(m.key);
@@ -638,24 +815,21 @@ function showFeatureCard(L, f, o = {}) {
     return { label: m.label, value: fmtMetric(p[k], m), len: b.len, color: b.color };
   });
   const c = E.layers.featureCenter(L, f);
-  const v = voteInfo(p.id);
-  const actions = [
-    { emoji: '👍', label: v.mine === 'up' ? 'Picked' : 'Pick', pressed: v.mine === 'up', onClick: () => vote(L, p.id, 'up') },
-    { emoji: '👎', label: 'Nope', pressed: v.mine === 'down', onClick: () => vote(L, p.id, 'down') },
-  ];
+  const actions = votes.actions;
   const w = findWalk(L, f);
-  // both when both exist: the linked area ("10-min walk") and the route animation ("Walk it")
+  // both when both exist: the linked area ("10-min walk") and the route animation ("Preview walk")
   if (w.area) actions.unshift({ emoji: '🟣', label: `${w.area.minutes || 10}-min ${isBike(w.area.mode) ? 'ride' : 'walk'}`, primary: !w.route, onClick: () => walk(w.area.layer, w.area.id) });
-  if (w.route) { const [em, lab] = walkLabel(w.route.mode); actions.unshift({ emoji: em, label: lab, primary: true, onClick: () => walk(w.route.layer, w.route.id) }); }
-  if (c) actions.push({ icon: 'maps', label: 'Open in Maps', href: mapsLink(p.name || title, c) });
-  const ask = askAct(L, p.id, title); if (ask) actions.push(ask);
-  actions.push({ icon: 'share', label: 'Share', onClick: () => share(title) });
+  if (!line && w.route) { const [em, lab, mode] = walkLabel(w.route.mode); actions.unshift({ emoji: em, label: lab, primary: mode !== 'walk', onClick: () => walk(w.route.layer, w.route.id) }); }
+  if (c && L.type !== 'route') actions.push({ icon: 'maps', label: 'Open in Maps', href: mapsLink(p.name || title, c) });
+  const draft = draftAct(L, p.id, title); if (draft) actions.push(draft);
+  if (!line) actions.push({ icon: 'share', label: 'Share', onClick: () => share(title) });
   if (p.url || p.website) actions.push({ emoji: '🔗', label: 'Website', href: p.url || p.website });
   actions.push(...sourceActs(L, p));
   // where the place came from, in plain words; a place a fallback found says so until a full answer replaces it
   const foot = sourceLine(p);
-  E.ui.showCard({ kind: 'feature', layer: L.id, id: p.id, title, subtitle, emoji: p._emoji || L.emoji || p.emoji || '', color: p._color || L.color,
-    body: card.body ? fill(card.body, p) : (p.note || p.description || ''), chips, bars, actions, foot,
+  E.ui.showCard({ kind: 'feature', layer: L.id, id: p.id, title, subtitle: subtitle || line?.subtitle, placeIcon: p._placeIcon || line?.icon, emoji: p._emoji || L.emoji || p.emoji || '', color: p._color || L.color,
+    body: card.body ? fill(card.body, p) : (p.note || p.description || ''), chips, bars, foot,
+    actions: line?.actions || actions, moreActions: line ? actions : null, routeCard: !!line,
     image: typeof p.image === 'string' && /^https:\/\//.test(p.image) ? p.image : null,
     imageCredit: typeof p.image_credit === 'string' ? p.image_credit : null, imageCreditUrl: typeof p.image_page === 'string' && /^https:\/\//.test(p.image_page) ? p.image_page : null });
 }
@@ -681,10 +855,13 @@ function nearby(lnglat, n = 3) {
     for (const f of L.data.features) out.push({ L, f, d: distM(lnglat, f.geometry.coordinates) });
   }
   const bike = travelMode() === 'bike';
+  const active = dayRouteFeature(E.config.plan?.days?.[E.day])?.properties;
+  const pace = active?.mode === 'run' ? runPace(active) : null;
   return out.sort((a, b) => a.d - b.d).slice(0, n).map(({ L, f, d }) => ({ layer: L.id, id: f.properties.id, name: displayName(f.properties) || L.title,
-    emoji: f.properties._emoji, color: f.properties._color,
+    placeIcon: f.properties._placeIcon, emoji: f.properties._emoji, color: f.properties._color,
     sub: [L.title, d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km',
-      bike ? `~${Math.max(1, Math.round(d / 250))} min by bike` : d <= 2500 ? `~${walkMinutes(d)} min walk` : null].filter(Boolean).join(' · ') }));
+      pace ? `~${runMinutes(d, pace)} min run` : bike ? `~${Math.max(1, Math.round(d / 250))} min by bike` :
+        d <= 2500 ? `~${walkMinutes(d)} min walk` : null].filter(Boolean).join(' · ') }));
 }
 /** How this map gets around: "bike" when its routes / reachable areas are all by bike, else "foot". */
 let modeCache = null;
@@ -730,6 +907,7 @@ function dropPin(lnglat) {
   resume.selection.clear();
   if (lnglat && !Array.isArray(lnglat)) lnglat = [lnglat.lng, lnglat.lat];
   lnglat = lnglat.map(round6);
+  pauseTracking();
   stopWalk();
   clearSelState(); E.sel = null; setSelFeature(null);
   removePin(true);
@@ -746,7 +924,7 @@ function dropPin(lnglat) {
 function showPinCard(lnglat, o = {}) {
   const cell = cellAt(lnglat);
   if (cell) { showCellCard(cell.L, cell.f, lnglat, o); return; }
-  E.ui.showCard({ kind: 'pin', title: "What's it like here?", subtitle: `${lnglat[1].toFixed(5)}, ${lnglat[0].toFixed(5)}`, emoji: '📍', color: '#ef4444', refresh: !!o.refresh,
+  E.ui.showCard({ kind: 'pin', placeIcon: placeIcon(E.theme, { emoji: '📍' }), title: "What's it like here?", subtitle: `${lnglat[1].toFixed(5)}, ${lnglat[0].toFixed(5)}`, emoji: '📍', color: '#ef4444', refresh: !!o.refresh,
     // the "ask for a layer" hint is for the person building the map (inside Instafy), not for someone it was shared with
     body: gridLayer() ? 'Outside the calm ↔ lively grid of this map.' : window.parent !== window ? 'No calm ↔ lively grid on this map yet: ask for one to see what it is like here.' : '',
     nearby: nearby(lnglat, 3), actions: [...intentActs('map-context', null, { pin: lnglat, ui: 'map-context' }), { icon: 'maps', label: 'Open in Maps', href: mapsLink('', lnglat) }, { icon: 'share', label: 'Share', onClick: () => share('A spot') }] });
@@ -760,21 +938,59 @@ function removePin(silent) {
 // ---------------- share ----------------
 async function share(title) {
   writeHash.flush?.();
-  const url = location.href;
+  // A Studio viewer address belongs to the viewer. Only the name may leave that session.
+  const privateViewer = hostLink.name === 'studio' || embedded() && hostLink.hosted;
+  const data = privateViewer ? { text: title } : { title: `${title} · ${E.config.title || 'Map'}`, url: location.href };
   try {
-    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title: `${title} · ${E.config.title || 'Map'}`, url }); return; }
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share(data); return; }
   } catch (e) { if (e?.name === 'AbortError') return; }
-  try { await navigator.clipboard.writeText(url); E.ui.toast('🔗 Link copied'); } catch { E.ui.toast('Copy this link from the address bar'); }
+  try {
+    await navigator.clipboard.writeText(privateViewer ? title : data.url);
+    E.ui.toast(privateViewer ? 'Name copied. This preview is private.' : '🔗 Link copied');
+  } catch { if (privateViewer) showPlaceText(title); else E.ui.toast('Copy this link from the address bar'); }
 }
 
 // ---------------- walk it ----------------
-function stopWalk() {
+function stopWalk(restore = false) {
   if (!E.walking) return;
+  const { previous, control, player, orientation } = E.walking;
+  control?.remove();
   cancelAnimationFrame(E.walking.raf); clearTimeout(E.walking.timer);
   E.walking = null;
+  if (orientation) {
+    player?.stop();
+    courseView(orientation, false);
+    if (restore && (!previous?.camera || E.ui.side !== previous.side || E.ui.tab !== previous.tab || E.ui.card)) {
+      fit(orientation.bounds, { ...orientation.view, duration: 0, maxZoom: 16, extra: 6 });
+    } else E.map.jumpTo(orientation.view);
+    E.syncCompass();
+  }
   E.map.getSource('uw--walk')?.setData(EMPTY);
+  if (restore) restorePlanView(previous);
+}
+const runnerModel = enabled => enabled ? import('./runner.mjs').then(m => m.createRunner) : undefined;
+function previewRide(layer, route, recolor) {
+  const map = E.map, ui = E.ui, day = E.config.plan?.days?.[E.day];
+  const orientation = { bounds: bbox(route), view: { pitch: map.getPitch(), bearing: map.getBearing() } };
+  const watch = E.walking = { previous: rememberPlanView(), recolor, orientation, ride: true };
+  const visits = dayRouteFeature(day) === route ? routeVisits(day) : [];
+  const color = routeColor(layer, route.properties);
+  const dark = () => E.look.state.dark > .5;
+  const running = route.properties.mode === 'run';
+  Promise.all([import('./ride-player.mjs'), runnerModel(running)]).then(([{ playRide }, createModel]) => {
+    if (E.walking !== watch) return;
+    zeroPadding();
+    watch.player = playRide({ map, ui, route, layer: layer.id, visits, dark, color, createModel,
+      tilt: active => courseView(orientation, active), end: () => stopWalk(true) });
+  }).catch(() => {
+    if (E.walking !== watch) return;
+    stopWalk(true);
+    ui.toast((running ? 'Run' : 'Ride') + ' preview unavailable. Showing the saved route.');
+  });
 }
 function walk(layerId, fid) {
+  group?.pause();
+  stopTracking(false);
   const L = E.layers.byId.get(layerId);
   if (!L || L.error) { E.ui.toast('Nothing to walk here yet'); return; }
   if (!L.visible) setLayerVisible(L.id, true, { reveal: true });
@@ -790,20 +1006,36 @@ function walk(layerId, fid) {
   const coords = L.type === 'legs' ? f.properties._arc : lineCoords(f.geometry);
   if (!coords || coords.length < 2) return;
   stopWalk();
-  E.ui.revealMap('peek');
   const p = f.properties;
-  const summary = [p.duration_min != null ? `${Math.round(p.duration_min)} min` : null, p.distance_km != null ? `${p.distance_km} km` : null].filter(Boolean).join(' · ');
-  if (reducedMotion()) { flyTo(bbox(f.geometry)); E.ui.toast(`🚶 ${p.name || L.title}${summary ? ' · ' + summary : ''}`); return; }
-  const cum = cumulative(coords), color = p._color || (typeof p.color === 'string' ? p.color : L.color);
-  E.map.setPaintProperty('uw--walk-trail', 'line-color', color);
+  const ride = L.type === 'route' && f.geometry.type === 'LineString' && (isBike(p.mode) || p.mode === 'run') && E.config.plan?.kind !== 'hikes';
   const walker = L.type === 'legs' ? (p._emoji || '🚆') : walkLabel(p.mode)[0];
-  E.map.setLayoutProperty('uw--walk-dot', 'icon-image', ensureIcon(E.map, walker, color, 34, true));
-  const W = E.walking = { raf: 0, timer: 0 };
+  function recolor() {
+    const fixed = p._color || routeColor(L, p);
+    const color = fixed || keywordInk(L.style.color, E.look.state.dark > 0.5);
+    E.map.setPaintProperty('uw--walk-trail', 'line-color', color);
+    if (ride) return;
+    E.map.setLayoutProperty('uw--walk-dot', 'icon-image', ensureIcon(E.map, walker, color, 34, true, placeIcon(E.theme, { emoji: walker })));
+  }
+  if (ride) {
+    recolor();
+    return previewRide(L, f, recolor);
+  }
+  const previous = !reducedMotion() ? rememberPlanView() : null;
+  if (!reducedMotion()) E.ui.revealMap('peek');
+  const summary = [p.duration_min != null ? `${Math.round(p.duration_min)} min` : null, p.distance_km != null ? `${p.distance_km} km` : null].filter(Boolean).join(' · ');
+  if (reducedMotion()) { flyTo(bbox(f.geometry)); E.ui.toast(`${p.name || L.title}${summary ? ' · ' + summary : ''}`); return; }
+  const cum = cumulative(coords);
+  recolor();
+  const W = E.walking = { raf: 0, timer: 0, previous, recolor };
   const startZoom = L.type === 'legs' ? E.map.getZoom() : clamp(Math.max(E.map.getZoom(), 15.6), 0, 17.2);
   zeroPadding();
   E.map.easeTo({ center: coords[0], zoom: startZoom, offset: visOffset(), duration: 700 });
-  E.ui.toast(`${walker} ${L.type === 'legs' ? 'Travelling' : isBike(p.mode) ? 'Riding it' : 'Walking it'}… tap the map to stop`, 2000);
   const dur = L.type === 'legs' ? 4500 : 6000;
+  if (previous) {
+    const end = h('button.uw-end-preview', { type: 'button' }, 'End preview');
+    end.onclick = () => stopWalk(true);
+    W.control = E.ui.toast(end, dur + 4000);
+  } else E.ui.toast(`${walker} ${L.type === 'legs' ? 'Travelling' : isBike(p.mode) ? 'Riding it' : 'Previewing route'}… tap the map to stop`, 2000);
   W.timer = setTimeout(() => {
     let t0 = null;
     const frame = (now) => {
@@ -818,6 +1050,7 @@ function walk(layerId, fid) {
       if (L.type !== 'legs') E.map.jumpTo({ center: centerFor([pt[0], pt[1]]) });
       if (t < 1) W.raf = requestAnimationFrame(frame);
       else {
+        if (previous) { stopWalk(true); return; }
         E.ui.toast(`🏁 ${p.name || L.title}${summary ? ' · ' + summary : ''}`, 3200);
         W.timer = setTimeout(() => { if (E.walking === W) stopWalk(); }, 2600);
       }
@@ -833,6 +1066,7 @@ const applyLook = rafThrottle(() => {
   const { dark, warm } = lookFor(b.theme || 'auto', E.hour, !!E.config.time?.enabled);
   E.look.apply(dark, warm);
   E.layers?.applyTheme(dark);
+  E.walking?.recolor();
   E.map.setSky(skyFor(dark, E.look));
   const look = dark > 0.6 ? 'night' : warm > 0.35 ? 'dusk' : 'day';
   if (E.ui.root.dataset.look !== look) { E.ui.root.dataset.look = look; E.emit('look', { look }); }
@@ -1005,15 +1239,35 @@ function updateNotes() {
   for (const x of notes) x.el.hidden = far || (timed && !inWindow(E.hour, x.n.time)) || (x.L && !x.L.shown);
   layoutNotes();
 }
-/** Keep note bubbles off the buttons, the panel, the screen edges and each other: flip left, else shrink to the emoji. */
+/** Keep the selected name inside the map without panning away from the other stops.
+ * Reserve its space before placing notes. The label is 13.5 px with a 10 em wrap width. */
+function placeSelectedLabel(label, left, right) {
+  const { x, y } = E.map.project(label.at);
+  const half = Math.min(76, 8 + label.name.length * 4.5, (right - left) / 2);
+  const shift = x < left || x > right ? 0 : Math.round(clamp(x, left + half, right - half) - x);
+  const layer = 'uw--sel-icon';
+  if ((E.map.getPaintProperty(layer, 'text-translate')?.[0] || 0) !== shift) {
+    E.map.setPaintProperty(layer, 'text-translate', [shift, 0]);
+  }
+  return { left: x + shift - half, right: x + shift + half, top: y + 24, bottom: y + (label.name.length > 16 ? 66 : 48) };
+}
+
+/** Keep note bubbles off buttons, the panel, selected names and each other. */
 const layoutNotes = rafThrottle(() => {
-  if (!notes.length || !E.ui) return;
+  const label = E.sel?.label;
+  if ((!notes.length && !label) || !E.ui) return;
   const root = E.ui.root.getBoundingClientRect(), W = root.width, H = root.height;
-  const blocks = [];
+  const sh = E.ui.sheet.getBoundingClientRect();
+  const labelBox = label && placeSelectedLabel(label, E.ui.side ? sh.right : 0, W);
+  if (!notes.length) return;
+  const blocks = labelBox ? [labelBox] : [];
   const grow = (r, m) => ({ left: r.left - m, top: r.top - m, right: r.right + m, bottom: r.bottom + m });
   for (const b of E.ui.fabs.children) if (!b.hidden) blocks.push(grow(b.getBoundingClientRect(), 6));
-  const sh = E.ui.sheet.getBoundingClientRect();
   blocks.push(grow(sh, 4));
+  if (tracking) {
+    blocks.push(grow(tracking.bar.getBoundingClientRect(), 4));
+    if (meMarker) blocks.push(grow(meMarker.getElement().getBoundingClientRect(), 15));
+  }
   const at = E.ui.root.querySelector('.maplibregl-ctrl-top-left .maplibregl-ctrl-attrib');
   if (at) blocks.push(grow(at.getBoundingClientRect(), 4));
   for (const el of [E.ui.legendPill, E.ui.tuneEl]) if (el && !el.hidden && el.isConnected) blocks.push(grow(el.getBoundingClientRect(), 4));
@@ -1037,6 +1291,12 @@ const layoutNotes = rafThrottle(() => {
       x.el.classList.remove('is-left', 'is-above', 'is-below');
       if (pos) x.el.classList.add(pos);
       x.el.classList.toggle('is-mini', !!mini);
+      x.btn.style.marginTop = '';
+      if (pos === 'is-below' && labelBox) {
+        const box = x.btn.getBoundingClientRect();
+        // Keep a nearby note below both lines of the name before trying a smaller bubble.
+        if (hit(box, labelBox)) x.btn.style.marginTop = Math.min(44, labelBox.bottom - box.top + 2) + 'px';
+      }
       const r = inner.getBoundingClientRect(), t = x.btn.getBoundingClientRect();
       if (!bad(r, placed, own, t)) { ok = r; break; }
       // the emoji may sit over a small context pin, never over an option or support pin
@@ -1078,13 +1338,13 @@ function pinBoxes() {
 // ---------------- panels ----------------
 function placeItem(L, f) {
   const p = f.properties, card = L.def.card || {};
-  const v = voteInfo(p.id);
+  const v = voteInfo(L, p.id);
   const sub = card.subtitle ? fill(card.subtitle, p) : [kindLabel(p.kind), p.area].filter(Boolean).join(' · ');
   const name = displayName(p);
-  return { id: p.id, layer: L.id, name, sub: sub || L.title, emoji: p._emoji, color: p._color || L.color,
+  return { id: p.id, layer: L.id, name, sub: sub || L.title, placeIcon: p._placeIcon, emoji: p._emoji, color: p._color || L.color,
     search: [p.name, p.name_en, p.kind, p.area, sub].filter(Boolean).join(' ').toLowerCase(),
-    vote: v.up.length || v.down.length ? { kind: v.up.length >= v.down.length ? 'up' : 'down', text: [v.up.length ? `👍 ${v.up.length}` : '', v.down.length ? `👎 ${v.down.length}` : ''].filter(Boolean).join('  ') } : null,
-    dim: (!!E.config.time?.enabled && p.time_from != null && !inWindow(E.hour, [p.time_from, p.time_to ?? 24])) || v.mine === 'down' };
+    vote: v && (v.up.length || v.down.length) ? { kind: v.up.length >= v.down.length ? 'up' : 'down', text: [v.up.length ? `👍 ${v.up.length}` : '', v.down.length ? `👎 ${v.down.length}` : ''].filter(Boolean).join('  ') } : null,
+    dim: (!!E.config.time?.enabled && p.time_from != null && !inWindow(E.hour, [p.time_from, p.time_to ?? 24])) || v?.mine === 'down' };
 }
 function renderPlaces() {
   if (!E.ui.panels.places) return;
@@ -1121,10 +1381,15 @@ function renderPlaces() {
   E.ui.renderPlaces(groups);
 }
 function renderLayersTab() {
-  if (!E.ui.panels.layers) return;
+  if (!E.ui.layersPanel) return;
   const order = []; const by = new Map();
-  for (const L of E.layers.list) { if (!by.has(L.group)) { by.set(L.group, []); order.push(L.group); } by.get(L.group).push(L); }
-  const srcs = [OSM, OFM, OMT, ...(E.config.attribution || []), ...E.layers.list.map((L) => L.attribution).filter(Boolean)];
+  for (const L of E.layers.list) {
+    // The alternative switcher owns route visibility. Independent layer toggles could leave GPS on a hidden trail.
+    if (routeChoices(E.config.plan) && E.config.plan.days.some(d => d.route === L.id)) continue;
+    if (!by.has(L.group)) { by.set(L.group, []); order.push(L.group); }
+    by.get(L.group).push(L);
+  }
+  const srcs = [OSM, OFM, OMT, ...(E.outdoor?.available ? [DEM_ATTRIBUTION] : []), ...(E.config.attribution || []), ...E.layers.list.map((L) => L.attribution).filter(Boolean)];
   // the credits name services and licences ("Walking times: OSRM (FOSSGIS)"): kept one tap away, collapsed like a
   // card's "How we know", so the key itself is the layers in plain words (the map's ⓘ shows them too)
   const list = h('p.uw-note.uw-foot'); list.innerHTML = uniqueCredits(srcs).join(' · ');
@@ -1136,7 +1401,7 @@ function compareModel() {
   const max = clamp(c.max || 3, 1, 5);
   if (!E.compareSet) {
     // 👍 picks first, then compare.default (ids the map maker chose), then layer order
-    const picks = L.data.features.filter((f) => voteInfo(f.properties.id).up.length).map((f) => f.properties.id);
+    const picks = L.data.features.filter((f) => voteInfo(L, f.properties.id)?.up.length).map((f) => f.properties.id);
     const dflt = Array.isArray(c.default) ? c.default.map(String).filter((id) => L.byFid.has(id)) : [];
     E.compareSet = [...new Set([...picks, ...dflt, ...L.data.features.map((f) => f.properties.id)])].slice(0, max);
   }
@@ -1170,30 +1435,126 @@ function refInfo(ref) {
   const L = E.layers.byId.get(ref.layer), f = L?.byFid.get(String(ref.id));
   return f ? { name: displayName(f.properties), emoji: f.properties._emoji ?? L.emoji, color: f.properties._color || L.color } : null;
 }
+// Reuse the point layer and its hit testing. Restore the original icons outside Plan or on a different day.
+const planIcons = new Map();
+const planFilters = new Map();
+let displayedDay = null;
+function syncDayPins() {
+  const d = E.ui?.tab === 'plan' && E.config?.plan?.days?.[E.day] || null;
+  if (d === displayedDay || !E.layers) return;
+  displayedDay = d;
+  for (const [id, icons] of planIcons) if (E.map.getLayer(id)) E.map.setLayoutProperty(id, 'icon-image', icons);
+  planIcons.clear();
+  for (const [id, filter] of planFilters) if (E.map.getLayer(id)) E.map.setFilter(id, filter || null);
+  planFilters.clear();
+  if (!d) return;
+  const numbers = dayStopNumbers(d, E.config.layers);
+  if (!numbers.size && !d.hike) return;
+  // Limit this to plain itinerary layers. Question budgets, clusters and time filters have their own rules.
+  if (!E.Q) {
+    const planned = new Set(), active = new Set(numbers.keys());
+    for (const day of E.config.plan.days) {
+      for (const it of day.items || []) if (it.ref) planned.add(refOf(it.ref.layer, it.ref.id));
+    }
+    if (d.focus) active.add(refOf(d.focus.layer, d.focus.id));
+    for (const L of E.layers.list) {
+      if (L.type !== 'points' || L.error || L.cluster || L.hasTimes || L.tier === 'option') continue;
+      const hidden = [];
+      for (const { properties: p } of L.data.features) {
+        const key = refOf(L.id, p.id);
+        // The unlisted city centre generated by uw plan is often on top of a sight.
+        if (!active.has(key) && (planned.has(key) || (L.id === 'stops' && L.def.list === false && p.kind === 'city'))) hidden.push(String(p.id));
+      }
+      const id = 'uw-' + L.id;
+      if (!hidden.length || E.map.getLayer(id)?.type !== 'symbol') continue;
+      const filter = E.map.getFilter(id);
+      planFilters.set(id, filter);
+      const keep = ['!', ['in', ['to-string', ['get', 'id']], ['literal', hidden]]];
+      E.map.setFilter(id, filter ? ['all', filter, keep] : keep);
+    }
+  }
+  const color = getComputedStyle(document.documentElement).getPropertyValue('--uw-accent-fill').trim() || THEME_COLORS.walk;
+  const byLayer = new Map();
+  for (const it of d.items || []) {
+    const r = it.ref, n = r && numbers.get(refOf(r.layer, r.id));
+    if (!n) continue;
+    const L = E.layers.byId.get(r.layer);
+    if (!L || L.error || L.tier === 'option') continue;
+    const id = 'uw-' + L.id;
+    if (!byLayer.has(id)) byLayer.set(id, []);
+    byLayer.get(id).push(String(r.id), ensureLetter(E.map, String(n), color, 40));
+  }
+  for (const [id, pairs] of byLayer) {
+    if (E.map.getLayer(id)?.type !== 'symbol') continue;
+    const icons = E.map.getLayoutProperty(id, 'icon-image');
+    if (!icons) continue;
+    planIcons.set(id, icons);
+    E.map.setLayoutProperty(id, 'icon-image', ['match', ['to-string', ['get', 'id']], ...pairs, icons]);
+  }
+}
+function fitPlanDay(d, duration = 900, pitch = E.map.getPitch()) {
+  E.ui.revealMap('half');
+  const geoms = [];
+  const rf = dayRouteFeature(d);
+  if (rf) geoms.push(rf);
+  if (d.focus) { const L = E.layers.byId.get(d.focus.layer), f = L?.byFid.get(String(d.focus.id)); if (f) geoms.push(f); }
+  for (const it of d.items || []) if (it.ref) {
+    const L = E.layers.byId.get(it.ref.layer), f = L?.byFid.get(String(it.ref.id));
+    if (f) geoms.push(L.type === 'legs' ? { type: 'Feature', geometry: { type: 'LineString', coordinates: f.properties._arc }, properties: {} } : f);
+  }
+  const b = bbox(geoms);
+  // a camera failure must never leave the stepper and the map on different days
+  try { if (b) flyTo(b, { cam: { duration, pitch }, maxZoom: 16, extra: d.hike && pitch > 0 ? 24 : 6, extraBottom: E.ui.side || E.ui.sheetTop() >= 220 ? 22 : 0 }); } catch (e) { console.warn('[map] plan day camera:', e.message); }
+}
+
+// Return without rebuilding the list, changing the day's time or restarting a location watch.
+function showPlanDay() {
+  const d = E.config.plan?.days?.[E.day];
+  if (!d) return;
+  stopWalk();
+  if (E.ui.card) clearSelection({ showDay: true });
+  if (tracking) {
+    E.ui.revealMap('half');
+    return fullRoute();
+  }
+  if (E.layers.byId.get(d.route)?.visible === false) setLayerVisible(d.route, true);
+  fitPlanDay(d, 350);
+  // A reload immediately after Back to route must not resurrect the dismissed card.
+  writeHash.flush();
+}
+
+function routeActivity(day) {
+  const mode = dayRouteFeature(day)?.properties?.mode;
+  if (isBike(mode)) return 'bike';
+  if (/^(car|driv(e|ing))$/.test(mode)) return 'drive';
+  if (['ski', 'snowboard', 'hike', 'run'].includes(mode)) return mode;
+  if (E.config.plan.kind === 'hikes') return 'hike';
+  if (mode === 'foot' || mode === 'walk') return 'walk';
+  return null;
+}
+
+function chooseDay(index) {
+  if (E.config.plan?.kind === 'routes') E.routeChosen = true;
+  setDay(index);
+}
+
 function setDay(i, o = {}) {
   const days = E.config.plan?.days || []; if (!days.length) return;
   i = clamp(Math.round(i), 0, days.length - 1);
+  if (tracking && i !== E.day) stopTracking(false);
+  stopWalk();
   E.day = i;
   const d = days[i];
+  hostLink.preferActivity(routeActivity(d) || E.defaultActivity || 'walk');
+  if (!o.fromGroup) group?.changeRoute();
   if (d.time != null && E.config.time?.enabled) setTime(d.time, { final: true });
   const routes = new Set(days.map((x) => x.route).filter(Boolean));
   for (const r of routes) if (E.layers.byId.has(r)) setLayerVisible(r, r === d.route, { quiet: true });
-  if (d.focus) select(d.focus.layer, d.focus.id, { card: false, fly: false });
+  // Retain the day's base in history, without pulsing it as if the person had just tapped it.
+  if (d.focus) select(d.focus.layer, d.focus.id, { card: false, fly: false, base: dayStopNumbers(d, E.config.layers).size > 0 });
   else if (E.sel || E.pin) clearSelection({ silent: true });
-  if (o.fly !== false) {
-    E.ui.revealMap('half');
-    const geoms = [];
-    const rf = dayRouteFeature(d);
-    if (rf) geoms.push(rf);
-    if (d.focus) { const L = E.layers.byId.get(d.focus.layer), f = L?.byFid.get(String(d.focus.id)); if (f) geoms.push(f); }
-    for (const it of d.items || []) if (it.ref) {
-      const L = E.layers.byId.get(it.ref.layer), f = L?.byFid.get(String(it.ref.id));
-      if (f) geoms.push(L.type === 'legs' ? { type: 'Feature', geometry: { type: 'LineString', coordinates: f.properties._arc }, properties: {} } : f);
-    }
-    const b = bbox(geoms);
-    // a camera failure must never leave the stepper and the map on different days
-    try { if (b) flyTo(b, { maxZoom: 16, extra: 6, extraBottom: 22 }); } catch (e) { console.warn('[map] plan day camera:', e.message); }
-  }
+  if (o.fly !== false) fitPlanDay(d);
+  syncDayPins();
   renderPlan(); renderLayersTab();
   E.emit('day', { index: i, day: i + 1, title: d.title || `Day ${i + 1}` });
   writeHash();
@@ -1204,7 +1565,7 @@ function setLayerVisible(id, on, o = {}) {
   const L = E.layers.byId.get(id); if (!L) { console.warn(`[map] setLayerVisible: unknown layer ${id}`); return; }
   E.userVis.set(id, !!on);
   applyVisibility(L);
-  if (!on && E.sel?.layer === id) clearSelection();
+  if (!on && E.sel?.layer === id && !E.ui.layerDialog?.open) clearSelection();
   // a user toggle makes a reveal permanent (the whole layer is on) or undoes it
   if (E.reveal?.layers.has(id) && E.sel) { const S = E.layers.byId.get(E.sel.layer), f = S?.byFid.get(E.sel.id); if (f) revealFor(S, f); }
   if (E.Q) applyBudgets();
@@ -1251,18 +1612,27 @@ function buildTabs() {
   const tabs = [];
   const lc = E.config.locale;
   if (E.layers.list.some((L) => L.list && L.type === 'points')) tabs.push({ id: 'places', label: word(lc, 'places') });
-  // one order on every map: Places, the map's own tab (Plan, Compare), then the map key (layers)
-  if (E.config.plan?.days?.length) tabs.push({ id: 'plan', label: E.config.plan.title || word(lc, 'plan') });
+  if (E.config.plan?.days?.length) {
+    const plan = { id: 'plan', label: E.config.plan.title || word(lc, 'plan') };
+    if (E.Q || E.config.compare) tabs.push(plan);
+    else tabs.unshift(plan);
+  }
   if ((E.config.compare && E.layers.byId.get(E.config.compare.layer)) || (E.Q && E.Q.opts.length >= 2 && (E.Q.kind === 'choose-one' || E.Q.kind === 'find-place'))) tabs.push({ id: 'compare', label: word(lc, 'compare') });
-  if (E.layers.list.length) tabs.push({ id: 'layers', label: word(lc, 'layers') });
+  if (E.layers.list.length && !E.ui.layerDialog) tabs.push({ id: 'layers', label: word(lc, 'layers') });
   if (!tabs.length) tabs.push({ id: 'about', label: 'About' });
   // the question picks the first tab (§1.2): Compare to choose one, Places to find, Plan for a route
+  if (!E.Q && !E.ui.tab && !E.config.compare && E.config.plan?.days?.length) E.ui.tab = 'plan';
   if (E.Q && !E.ui.tab) {
     const want = E.Q.kind === 'choose-one' && E.Q.opts.length >= 2 ? 'compare' : E.Q.kind === 'plan-route' ? 'plan' : 'places';
     if (tabs.some((t) => t.id === want)) E.ui.tab = want;
   }
   E.ui.buildTabs(tabs);
-  if (E.ui.panels.about) {
+  const requested = E.requestedPlaces;
+  if (E.ui.panels.about && requested.length) {
+    E.ui.panels.about.append(h('div.uw-emptystate', h('h2', 'Requested places'), h('p', requested.join(' · ')),
+      h('p.uw-note', E.config.expect?.length ? 'The itinerary will appear here when it’s ready.' : 'The map is being prepared.')));
+    if (!E.ui.side) E.ui.setSnap('half', false);
+  } else if (E.ui.panels.about && !E.defaultActivity) {
     E.ui.panels.about.append(h('div.uw-emptystate', h('div.uw-emptystate-e', '🗺️'), h('h2', 'A blank map, ready to fill'),
       h('p', 'Ask for places, a walk between two spots, how calm or lively the blocks are, or recolour the basemap.'),
       h('p.uw-note', 'Long-press (or right-click) anywhere to drop a pin.')));
@@ -1273,27 +1643,50 @@ function buildTabs() {
 // ---------------- map interactions ----------------
 function bindMap() {
   const map = E.map, cont = map.getCanvasContainer();
-  let lastLong = 0;
-  map.on('click', (e) => {
-    if (e.originalEvent?.target?.closest?.('.uw-bubble, .uw-pin, .uw-me')) return;
-    if (E.walking) { stopWalk(); return; }
-    if (performance.now() - lastLong < 800) return;
-    const touch = e.originalEvent && (e.originalEvent.pointerType === 'touch' || matchMedia('(pointer: coarse)').matches);
-    const r = touch ? 16 : 7;
-    const ids = E.layers.hitLayerIds();
-    const hits = ids.length ? map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ids }) : [];
-    if (!hits.length) { if (E.sel || E.pin) clearSelection(); return; }
+  const mouseRadius = 7;
+  const hitBox = ({ x, y }, r) => [[x - r, y - r], [x + r, y + r]];
+  const network = E.outdoor?.network;
+  // Hover and click must resolve the same feature, including labels and coincident trails.
+  function pick(point, radius) {
+    const outdoorIds = network?.hitLayerIds || [], outdoorHits = [];
+    const ids = E.layers.hitLayerIds().concat(outdoorIds);
+    const hits = ids.length ? map.queryRenderedFeatures(hitBox(point, radius), { layers: ids }) : [];
     let best = null, bestScore = -Infinity;
     for (const f of hits) {
+      if (outdoorIds.includes(f.layer.id)) { outdoorHits.push(f); continue; }
       const info = E.layers.hitInfo(f.layer.id); if (!info) continue;
       let s = info.rank * 1000;
-      if (f.geometry.type === 'Point') { const p = map.project(f.geometry.coordinates); s -= Math.hypot(p.x - e.point.x, p.y - e.point.y); }
+      if (f.geometry.type === 'Point') { const p = map.project(f.geometry.coordinates); s -= Math.hypot(p.x - point.x, p.y - point.y); }
       if (s > bestScore) { bestScore = s; best = { f, info }; }
     }
-    if (!best) return;
+    return { best, trails: network?.hit(point, outdoorHits) || [] };
+  }
+  let lastLong = 0, stoppedPreview = false;
+  // A tap that stops a preview must not select the route under it. A new gesture clears the guard.
+  cont.addEventListener('pointerdown', () => {
+    stoppedPreview = !!E.walking;
+    if (stoppedPreview) stopWalk();
+  }, { capture: true });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !E.ui.layerDialog?.open && !E.ui.mediaViewer && (E.walking?.previous || E.walking?.ride)) { e.stopPropagation(); stopWalk(true); }
+  }, true);
+  map.on('click', (e) => {
+    if (e.originalEvent?.target?.closest?.('.uw-bubble, .uw-pin, .uw-me')) return;
+    if (stoppedPreview || E.walking) { stoppedPreview = false; stopWalk(); return; }
+    if (performance.now() - lastLong < 800) return;
+    const touch = e.originalEvent && (e.originalEvent.pointerType === 'touch' || matchMedia('(pointer: coarse)').matches);
+    const r = touch ? 16 : mouseRadius;
+    const { best, trails } = pick(e.point, r);
+    if (!best) {
+      if (trails.length) {
+        select(outdoorLayer, trails[0].properties.key, { from: 'map', hits: trails, point: e.lngLat.toArray() });
+      } else if (E.sel || E.pin) clearSelection();
+      return;
+    }
     const { f, info } = best;
     if (info.kind === 'reveal') { if (f.properties._layer && f.properties.id != null) select(f.properties._layer, f.properties.id, { from: 'map' }, e.originalEvent); return; }
     if (info.kind === 'cluster') {
+      pauseTracking();
       map.getSource(f.source).getClusterExpansionZoom(f.properties.cluster_id).then((z) => {
         // never more than 3 levels in one tap: a 2-café cluster used to jump from z11 to z16
         zeroPadding();
@@ -1303,14 +1696,14 @@ function bindMap() {
     }
     const id = f.properties.id;
     if (id == null) return;
-    select(info.layer.id, id, { from: 'map' }, e.originalEvent);
+    select(info.layer.id, id, { from: 'map', trails }, e.originalEvent);
   });
   map.on('contextmenu', (e) => { e.preventDefault?.(); if (performance.now() - lastLong < 900) return; lastLong = performance.now(); dropPin(e.lngLat); });
   // long-press on touch
   let lp = null;
   const cancel = () => { if (lp) { clearTimeout(lp.timer); lp = null; } };
   cont.addEventListener('touchstart', (e) => {
-    if (E.walking) stopWalk();
+    if (stoppedPreview) { cancel(); return; }
     if (e.touches.length !== 1) { cancel(); return; }
     const t = e.touches[0], r = cont.getBoundingClientRect();
     cancel();
@@ -1325,24 +1718,41 @@ function bindMap() {
   cont.addEventListener('touchmove', (e) => { if (lp && e.touches[0] && Math.hypot(e.touches[0].clientX - lp.x, e.touches[0].clientY - lp.y) > 10) cancel(); }, { passive: true });
   cont.addEventListener('touchend', cancel, { passive: true });
   cont.addEventListener('touchcancel', cancel, { passive: true });
-  cont.addEventListener('mousedown', () => { if (E.walking) stopWalk(); });
   map.on('movestart', (e) => { if (e.originalEvent && e.originalEvent.type !== 'touchstart') cancel(); });
-  map.on('moveend', () => { writeHash(); layoutNotes(); edgeLabels(); if (E.air?.locs.length > 1 && !E.sel) updateAir(); });
   // MapLibre emits a moveend even on a resize. A default fit is a new baseline, never a personal edit.
   let resumeCamera = camKey();
   map.on('resize', () => { resumeCamera = camKey(); });
   map.on('moveend', () => {
     const key = camKey();
-    if (key !== resumeCamera && !resume.fitting) resume.changed();
+    const moved = key !== resumeCamera;
     resumeCamera = key;
+    if (E.walking?.ride) return;
+    if (moved && !resume.fitting) resume.changed();
+    writeHash(); layoutNotes(); edgeLabels(); if (E.air?.locs.length > 1 && !E.sel) updateAir();
   });
   // follow mode: the presenter's camera goes out while it moves (follow.js keeps it to 10 a second)
   map.on('move', () => follow.changed());
-  // any move but the "Show my location" flight takes the camera off the viewer's own position
-  map.on('movestart', (e) => { if (!e.uwMe) E.camOnMe = false; });
+  // A resize, tilt or zoom does not make a GPS-centred viewport safe to share.
+  // Keep the entire animation private until reaching a deliberate non-GPS target.
+  map.on('dragstart', () => pauseTracking());
+  map.on('zoomstart', e => {
+    if (!tracking || !e.originalEvent) return;
+    tracking.targetZoom = null;
+    if (tracking.overview) pauseTracking();
+  });
+  map.on('rotatestart', e => { if (e.originalEvent) pauseTracking(); });
+  map.on('dragend', () => { if (!tracking) E.camOnMe = false; });
+  map.on('moveend', (e) => {
+    if (e.uwPublic && !tracking) {
+      E.camOnMe = false;
+      if (!group?.active) privateGroupCamera = false;
+      writeHash();
+    }
+  });
+  map.on('resize', fitTracking);
   // a presenter's tap: where, for the followers' ripple. Never a tap on (or right by) the viewer's own "me" dot
   map.on('click', (e) => {
-    if (!follow.presenting) return;
+    if (!follow.presenting || privateCamera(follow.share.location)) return;
     if (!follow.share.location && meMarker) {
       if (e.originalEvent?.target?.closest?.('.uw-me')) return;
       const m = map.project(meMarker.getLngLat());
@@ -1358,12 +1768,40 @@ function bindMap() {
   map.on('move', () => { const t = performance.now(); if (notes.length && t - lastNoteLayout > 220) { lastNoteLayout = t; layoutNotes(); } });
   let wasFar = null;
   map.on('zoom', () => { const far = map.getZoom() < 13.5; if (far !== wasFar) { wasFar = far; updateNotes(); } });
-  // hover cursor (desktop nicety only; nothing depends on hover)
-  map.on('mousemove', rafThrottle((e) => {
-    const ids = E.layers.hitLayerIds();
-    const hit = ids.length && map.queryRenderedFeatures([[e.point.x - 5, e.point.y - 5], [e.point.x + 5, e.point.y + 5]], { layers: ids }).some((f) => E.layers.hitInfo(f.layer.id)?.kind !== 'cell');
-    map.getCanvas().style.cursor = hit ? 'pointer' : '';
-  }));
+  const canvas = map.getCanvas();
+  let hover;
+  const updateCursor = rafThrottle(() => {
+    if (!hover || map.isMoving()) return;
+    const { best, trails } = pick(hover, mouseRadius);
+    const clickable = best ? best.info.kind !== 'cell' : trails.length > 0;
+    canvas.style.cursor = clickable ? 'pointer' : '';
+    if (!network) return;
+    // Count each route once, even when clipped sections meet at a junction.
+    const count = new Set(trails.map(t => t.properties.id)).size;
+    if (best?.info.layer?.type === 'route' && best.f.id != null) {
+      const { f, info } = best;
+      const title = displayName(f.properties) || info.layer.title;
+      network.preview.show({ source: f.source, id: f.id, title }, hover, count);
+    } else if (!best && trails.length) network.preview.trail(trails[0].properties, hover, count - 1);
+    else network.preview.clear();
+  });
+  const clearCursor = () => { canvas.style.cursor = ''; network?.preview.clear(); };
+  const leave = () => { hover = null; clearCursor(); };
+  const canHover = matchMedia('(any-hover: hover)');
+  const trackMouse = e => {
+    if (!canHover.matches || e.originalEvent?.sourceCapabilities?.firesTouchEvents || e.originalEvent?.target !== canvas) return leave();
+    hover = e.point;
+    updateCursor();
+  };
+  map.on('mousemove', trackMouse);
+  map.on('mouseup', trackMouse); // MapLibre suppresses mousemove during a drag.
+  // Clear before a card choice receives pointerenter. A compatibility mouseout arrives too late.
+  canvas.addEventListener('pointerleave', leave);
+  canvas.addEventListener('touchstart', leave, { passive: true });
+  window.addEventListener('blur', leave);
+  // Let MapLibre show its drag cursor, then check what is under the mouse after a pan or zoom.
+  map.on('movestart', clearCursor);
+  map.on('moveend', () => { if (hover) updateCursor(); });
 }
 
 /** named-area labels that would run off the screen or under the button column are hidden until panned into view */
@@ -1385,61 +1823,560 @@ function edgeLabels() {
 }
 
 // ---------------- floating buttons ----------------
-let meMarker = null;
-/** a position (from the browser or the host) → the "me" dot; the first fix of a request flies there */
+let meMarker = null, tracking = null, locateOnce = null;
+// Received fixes are a separate, temporary overlay. They never enter config,
+// layers or public events. Only this viewer controls the camera.
+let group, groupReady = false, loadingGroup = false, pendingGroup, groupExpiry, privateGroupCamera = false;
+// Presenter opt-in covers this device alone. Group framing is always private.
+function privateCamera(shareMine = false) {
+  return privateGroupCamera || (!shareMine && (tracking || E.camOnMe));
+}
+function receiveSharedLocation(payload) {
+  clearTimeout(groupExpiry);
+  pendingGroup = null;
+  if (document.hidden || !Array.isArray(payload?.positions) || payload.positions.length > 9) return group?.clear();
+  if (!payload.positions.length) {
+    // A private viewer can have an expired peer in the roster and no fixes.
+    // Only an already mounted group can know that peer.
+    if (Array.isArray(payload.lastSeenIds) && payload.lastSeenIds.length && !payload.reconnecting)
+      return group?.update(payload, performance.now());
+    return group?.clear(payload.reconnecting === true ? payload.selfId : null);
+  }
+  // The viewer may never request GPS. End personal saves and pending picks before
+  // loading the overlay or letting a group camera move, even on a reconnect.
+  resume.block();
+  pendingGroup = { payload, at: performance.now() };
+  groupExpiry = setTimeout(() => receiveSharedLocation(null), FIX_LIFETIME_MS);
+  mountGroup();
+}
+function mountGroup() {
+  if (!groupReady || !pendingGroup || loadingGroup) return;
+  if (!group) {
+    loadingGroup = true;
+    import('./shared-map.mjs').then(({ sharedMap }) => {
+      loadingGroup = false;
+      group = sharedMap({
+        map: E.map, ui: E.ui, visibleRect, visOffset, zeroPadding,
+        comparable: () => !tracking?.guide?.rerouted && E.config.plan?.kind !== 'hikes',
+        plan() {
+          const day = E.config.plan?.days?.[E.day], route = dayRouteFeature(day);
+          const ref = dayStops(day).at(-1);
+          const line = route?.geometry.type === 'LineString' ? route.geometry.coordinates : null;
+          const stop = ref && routePlace(refOf(ref.layer, ref.id))?.point;
+          // Each viewer can take a different route to the same meeting place.
+          if (E.config.plan?.kind === 'routes') return { end: stop || line?.at(-1) };
+          return { line, end: line?.at(-1) || stop };
+        },
+        // A paused personal watch can coexist with an explicit peer camera.
+        busy: followingPeer => !!(E.walking || E.ui.card || (followingPeer ? tracking?.following : tracking || E.camOnMe)),
+        publicCamera: () => !E.walking && !privateCamera(),
+        preferRoute(activity) {
+          // A peer's activity never picks my route. Manual choices and an
+          // active watch or place inspection take priority over suggestions.
+          const plan = E.config.plan;
+          if (plan?.kind !== 'routes' || E.routeChosen || tracking || E.walking || E.ui.card) return;
+          const index = plan.days.findIndex(day => routeActivity(day) === activity);
+          if (index >= 0 && index !== E.day) setDay(index, { fly: false, fromGroup: true });
+        },
+        ownMarker: () => tracking && meMarker?.getElement(), navigating: () => !!tracking?.following,
+        onPresence: trackingLabels,
+        focus(self) {
+          if (self && tracking) { recenter(); return false; }
+          stopWalk();
+          pauseTracking();
+          return true;
+        },
+        privacy(on) {
+          privateGroupCamera = on;
+          writeHash(); writeHash.flush();
+        },
+      });
+      mountGroup();
+    }).catch(() => {
+      loadingGroup = false;
+      receiveSharedLocation(null);
+      E.ui.toast('Group map unavailable.', 4000);
+    });
+    return;
+  }
+  const { payload, at } = pendingGroup;
+  pendingGroup = null;
+  clearTimeout(groupExpiry);
+  group.update(payload, at);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) receiveSharedLocation(null); });
+function removeMe() { meMarker?.remove(); meMarker = null; }
+function routePlace(key) {
+  const x = featureByRef(key);
+  if (x?.f.geometry.type !== 'Point') return null;
+  const item = itemOf(x.L, x.f);
+  return { point: x.f.geometry.coordinates, name: item.name, item,
+    street: linksFor(x.L, x.f).some(l => l.kind === 'streetview') };
+}
+function routeVisits(day) {
+  return [...dayStopNumbers(day, E.config.layers).keys()].map(routePlace);
+}
+function routeGuide(readout, day, route, travel, guidance, routeFlow) {
+  const layer = E.layers.byId.get(day.route);
+  // A published path can double back over a stop. Follow the track itself and never replace it with a street route.
+  const trail = E.config.plan.kind === 'hikes';
+  const visits = trail ? [] : routeVisits(day);
+  const links = E.config.links, landmarks = new Map();
+  if (links?.approach !== false) {
+    if (links?.approach || E.config.photos) visits.forEach((v, index) => {
+      if (v) landmarks.set(v.item.ref, { ...v, index });
+    });
+    for (const note of E.config.notes || []) {
+      if (typeof note.street_view !== 'string' || !note.street_view.trim()) continue;
+      const at = Array.isArray(note.at) ? { point: note.at,
+        street: links !== false && !links?.layers && (links?.show || DEFAULT_SHOW).includes('streetview') } :
+        note.at?.layer && routePlace(refOf(note.at.layer, note.at.id));
+      if (!at) continue;
+      const key = at.item?.ref ?? at.point.join(',');
+      const stop = landmarks.get(key);
+      landmarks.set(key, { ...stop, ...at, name: note.street_view.trim() });
+    }
+  }
+  const base = day.focus && featureByRef(refOf(day.focus.layer, day.focus.id))?.f;
+  const finishName = route.properties.to_name || (route.geometry.coordinates.length && base?.geometry.type === 'Point' &&
+    distM(base.geometry.coordinates, route.geometry.coordinates.at(-1)) < 60 && displayName(base.properties)) || 'the end of the route';
+  const filters = new Map();
+  const color = routeColor(layer, route.properties);
+  return guidance({
+    flow: routeFlow(E.map, layer.id, route.properties.id, color, () => E.look.state.dark > 0.5, visits),
+    ui: E.ui, readout, route, visits, landmarks: [...landmarks.values()], photos: E.photos, finishName,
+    finishGuidance: () => stopTracking(),
+    ownMatch: timestamp => group?.ownMatch(route.geometry.coordinates, timestamp),
+    trail, complete: !trail && visits.length === dayStops(day).length,
+    mode: travel === 'bicycling' ? 'bike' : route.properties.mode === 'run' ? 'run' : 'foot',
+    draw(line) {
+      // Only hide this feature. Other routes, layer visibility and the stored data stay intact.
+      const source = E.map.getSource('uw--reroute');
+      if (line) {
+        const properties = { id: 'temporary', _color: color || keywordInk(layer.style.color), _color_n: color || keywordInk(layer.style.color, true) };
+        source.setData({ type: 'FeatureCollection', features: [{ type: 'Feature', properties,
+          geometry: { type: 'LineString', coordinates: line } }] });
+        tracking.replacement = route;
+        tracking.bounds = bbox({ type: 'LineString', coordinates: line });
+        if (!filters.size) for (const id of layer.mapLayers) {
+          const old = E.map.getFilter(id);
+          filters.set(id, old);
+          const hide = ['!=', ['to-string', ['get', 'id']], String(route.properties.id)];
+          E.map.setFilter(id, old ? ['all', old, hide] : hide);
+        }
+      } else {
+        source?.setData(EMPTY);
+        for (const [id, filter] of filters) if (E.map.getLayer(id)) E.map.setFilter(id, filter || null);
+      }
+      if (E.sel?.layer === layer.id && E.sel.id === route.properties.id) setSelFeature(layer, route);
+    },
+    recenter(hint) {
+      tracking.hint = hint;
+      recenter();
+    },
+  });
+}
+// Raised roofs project across adjacent streets when the camera tilts. Keep the
+// footprints on the ground while following and restore the site's height on exit.
+function courseView(t, active) {
+  const root = E.ui.root;
+  if (root.classList.contains('is-course-up') === active) return;
+  root.classList.toggle('is-course-up', active);
+  E.ui.syncTilt();
+  const id = 'building-3d', prop = 'fill-extrusion-height';
+  if (E.map.getLayer(id)?.type !== 'fill-extrusion') return;
+  if (active) {
+    t.buildingHeight = E.map.getPaintProperty(id, prop);
+    if (t.buildingHeight != null) E.map.setPaintProperty(id, prop, 0);
+  } else if (t.buildingHeight != null) {
+    E.map.setPaintProperty(id, prop, t.buildingHeight);
+    t.buildingHeight = null;
+  }
+}
+// Inspecting someone else's route does not stop my own GPS watch. Make the
+// difference between resuming my camera and ending my guidance explicit.
+function trackingLabels() {
+  if (!tracking) return;
+  const grouped = group?.active;
+  tracking.stop.textContent = grouped ? 'End guidance' : 'Stop following';
+  tracking.resume.textContent = grouped ? 'Back to me' : 'Recenter';
+  E.locateButton.title = grouped ? 'Back to me' : 'Recenter on my location';
+  E.locateButton.setAttribute('aria-label', E.locateButton.title);
+}
+function updateTracking() {
+  const t = tracking;
+  if (!t) return;
+  const signal = t.stale ? 'Last fix' : t.accuracy == null || t.accuracy > 50 || t.guide?.weakFix ? 'Weak' :
+    t.ahead && t.heading == null ? (t.still ? 'Stopped' : 'No heading') : 'Live';
+  const label = !meMarker ? 'Locating…' : signal + (t.accuracy == null ? '' : ' ±' + Math.round(t.accuracy) + ' m');
+  if (t.status.textContent !== label) t.status.textContent = label;
+  const arrived = !!t.guide?.arrived;
+  t.status.classList.toggle('is-routine', !!meMarker &&
+    (signal === 'Live' || signal === 'Stopped' || (arrived && signal === 'No heading')));
+  courseView(t, t.ahead && t.following);
+  const hint = !t.stale && t.hint;
+  t.cue.hidden = !hint;
+  t.cue.textContent = hint?.text || '';
+  t.cue.title = hint?.title || '';
+  // Measure on transitions only. A compact sheet never needs to reserve the
+  // height of the expanded actions, including after a phone rotation.
+  const compact = !!t.guide?.compact;
+  if (compact !== t.bar.classList.contains('is-compact') || t.bar.hidden !== arrived) {
+    const focused = t.bar.contains(document.activeElement);
+    t.bar.classList.toggle('is-compact', compact);
+    t.bar.hidden = arrived;
+    E.ui.layout();
+    if (focused && !t.bar.offsetHeight) E.ui.guidanceTarget()?.focus({ preventScroll: true });
+  }
+  t.guide?.follow(t.following);
+  E.locateButton.setAttribute('aria-pressed', String(t.following));
+  const dot = meMarker?.getElement();
+  if (dot) {
+    dot.classList.toggle('is-stale', t.stale);
+    dot.classList.toggle('has-heading', !t.stale && t.heading != null);
+    const show = t.hasAvatar && t.ahead && t.following && !t.stale && t.heading != null && !reducedMotion();
+    if (show && !t.riderRequested) {
+      t.riderRequested = true;
+      Promise.all([import('./ride-camera.mjs'), runnerModel(t.running)]).then(([{ rideCamera }, createModel]) => {
+        if (tracking !== t) return;
+        t.rider = rideCamera(E.map, () => E.look.state.dark > .5, createModel);
+        updateTracking();
+      }).catch(() => { /* Keep the native heading arrow when canvas is unavailable. */ });
+    }
+    if (show) t.rider?.fix(meMarker.getLngLat().toArray(), t.heading, t.speed, t.guide?.path);
+    else t.rider?.hide();
+    dot.classList.toggle('has-avatar', !!(t.rider && show));
+    group?.invalidate();
+  }
+}
+function staleFix() {
+  if (tracking) {
+    tracking.stale = true;
+    tracking.heading = null;
+    tracking.course = createCourse();
+    tracking.guide?.stale();
+    updateTracking();
+  }
+}
+function startTracking() {
+  if (tracking) return recenter();
+  E.finishedView = null;
+  group?.pause();
+  stopWalk();
+  if (locateOnce) locator.stop(locateOnce);
+  locateOnce = null;
+  removeMe();
+  const id = locator.locate({ watch: true, highAccuracy: true, navigation: true, keepScreenAwake: true });
+  if (!id) return;
+  const status = h('span.uw-gps-status', { role: 'status' });
+  const cue = h('span.uw-gps-hint');
+  const readout = h('div.uw-gps-readout', cue, status);
+  const resume = h('span');
+  E.locateButton.append(resume);
+  const stop = h('button.uw-gps-stop', { type: 'button' });
+  stop.onclick = () => stopTracking();
+  const previous = rememberPlanView();
+  const day = E.config.plan?.days?.[E.day];
+  const route = dayRouteFeature(day);
+  const travel = routeTravelMode(route);
+  const bike = travel === 'bicycling' && E.config.plan.kind !== 'hikes';
+  const running = route?.properties.mode === 'run' && E.config.plan.kind !== 'hikes';
+  const bar = h('div.uw-gps-bar', readout, stop);
+  // Studio may show both app and website permission prompts. This watchdog
+  // runs during those prompts too. A denial or Stop still ends the watch at once.
+  const firstFixWait = locator.mode === 'host' ? 90_000 : 20_000;
+  const timer = setTimeout(() => { stopTracking(); E.ui.toast(locateMessage('timeout'), 5000); }, firstFixWait);
+  const t = tracking = { id, previous, following: true, bar, resume, stop, status, timer, stale: false, cue,
+    course: createCourse(), hasAvatar: bike || running, running,
+    ahead: !!((running || (bike && route.maneuvers?.length)) && !reducedMotion()), overview: false, bounds: bbox(route),
+    was3d: E.is3d, orientation: { bearing: E.map.getBearing(), pitch: E.map.getPitch() } };
+  if (day?.title && routeChoices(E.config.plan)) t.restoreTitle = E.ui.showHikeTitle(day.title);
+  // Request GPS in the original tap. A slow module must never delay Stop, start
+  // another watch, or attach a guide to a later ride. Replay the latest fix once.
+  if (travel && route.geometry.type === 'LineString') {
+    Promise.all([import('./guidance.js'), import('./route-flow.mjs')]).then(([{ guidance }, { routeFlow }]) => {
+      if (tracking !== t) return;
+      t.guide = routeGuide(readout, day, route, travel, guidance, routeFlow);
+      bar.prepend(t.guide.action || readout);
+      if (meMarker && !t.stale) t.hint = t.guide.update(meMarker.getLngLat().toArray(), t.accuracy, t.timestamp);
+      updateTracking();
+      E.ui.layout();
+    }).catch(() => {
+      if (tracking === t) E.ui.toast('Route guidance unavailable. Location is still on.', 5000);
+    });
+  }
+  E.ui.root.classList.add('is-tracking');
+  E.ui.handle.setAttribute('aria-description', 'Show guidance controls and plan');
+  if (E.ui.layersButton) E.ui.fabs.append(E.ui.layersButton);
+  E.syncCompass();
+  renderLayersTab();
+  E.ui.hideToasts();
+  E.ui.grab.after(bar);
+  E.ui.layout();
+  trackingLabels();
+  E.ui.setSnap('peek');
+  updateTracking();
+  stop.focus({ preventScroll: true });
+  writeHash(); writeHash.flush();
+}
+function stopTracking(restore = true) {
+  const t = tracking;
+  if (!t) return;
+  tracking = null;
+  E.ui.closeMedia();
+  clearTimeout(t.timer);
+  t.guide?.stop();
+  t.rider?.stop();
+  t.restoreTitle?.();
+  locator.stop(t.id);
+  removeMe();
+  t.resume.remove();
+  t.bar.remove();
+  courseView(t, false);
+  E.ui.root.classList.remove('is-tracking');
+  E.ui.handle.removeAttribute('aria-description');
+  if (E.ui.layersButton) E.ui.fabs.prepend(E.ui.layersButton);
+  // Never carry a GPS-derived bearing into a public camera, including on day changes.
+  if (E.is3d !== t.was3d) set3d(t.was3d, false);
+  E.map.jumpTo(t.orientation, { uwMe: true });
+  E.syncCompass();
+  renderLayersTab();
+  E.ui.layout();
+  E.locateButton.title = 'Show my location';
+  E.locateButton.setAttribute('aria-label', E.locateButton.title);
+  E.locateButton.removeAttribute('aria-pressed');
+  if (t.following) E.map.stop();
+  if (restore && t.previous && !E.ui.card && E.ui.tab === 'plan') {
+    restorePlanView({ ...t.previous, camera: null });
+    if (t.following || t.guide?.arrived) {
+      // Finish returns to the saved plan. A zoomed group or GPS camera can
+      // leave the entire route under the restored sheet, even without rotation.
+      const refit = t.guide?.arrived || t.previous.side !== E.ui.side;
+      const bounds = refit && bbox(dayRouteFeature(E.config.plan?.days?.[E.day]));
+      if (bounds && t.guide?.arrived) {
+        group?.pause();
+        fitFinishedRoute(bounds);
+      } else if (bounds) fit(bounds, { maxZoom: 16, extra: 6, duration: 0 });
+      // Mark the pre-GPS view as part of Stop so a pending group refit survives.
+      else if (t.previous.camera) E.map.jumpTo(t.previous.camera, { uwPublic: true, uwMe: true });
+    }
+  }
+  writeHash();
+}
+// A paused camera still receives fixes. Keep its follow direction and zoom separate
+// from the part of the map the user is inspecting.
+function pauseTracking({ overview = false } = {}) {
+  const t = tracking;
+  if (!t) return;
+  if (t.following) t.followZoom = t.targetZoom ?? E.map.getZoom();
+  t.following = false;
+  t.overview = overview;
+  E.syncCompass();
+  updateTracking();
+}
+function toggleCourse() {
+  if (!tracking.following) {
+    // Straighten the inspected area without dismissing a card or resuming GPS.
+    E.map.easeTo({ bearing: 0, duration: reducedMotion() ? 0 : 300 }, { uwMe: true });
+    return;
+  }
+  tracking.ahead = !tracking.ahead;
+  E.syncCompass();
+  updateTracking();
+  centerOnMe(false);
+}
+function fitActiveRoute(duration) {
+  const bounds = tracking.bounds;
+  if (!bounds) return home(!!duration);
+  E.camOnMe = true;
+  const minTop = E.ui.fabs.getBoundingClientRect().bottom + 14;
+  fit(bounds, { minTop, bearing: 0, pitch: 0, maxZoom: 16, duration, private: true });
+}
+function fullRoute() {
+  pauseTracking({ overview: true });
+  fitActiveRoute(450);
+}
+function recenter() {
+  if (!tracking) return;
+  group?.pause();
+  if (!tracking.following) tracking.targetZoom = tracking.followZoom;
+  tracking.following = true;
+  tracking.overview = false;
+  E.syncCompass();
+  if (E.ui.card) clearSelection({ silent: true });
+  E.ui.setSnap('peek');
+  updateTracking();
+  centerOnMe(false);
+}
+function centerOnMe(first) {
+  if (!meMarker || !tracking?.following || (!E.ui.side && E.ui.snap === 'full')) return;
+  E.camOnMe = true;
+  zeroPadding();
+  const offset = visOffset();
+  // A fast fix can interrupt the first zoom halfway from the city overview.
+  const zoom = E.map.getZoom();
+  const riding = tracking.hasAvatar && tracking.ahead;
+  if (first) tracking.targetZoom = Math.max(zoom, riding ? 17.45 : 16.4);
+  if (tracking.targetZoom != null && Math.abs(zoom - tracking.targetZoom) < 0.01) tracking.targetZoom = null;
+  const camera = { center: meMarker.getLngLat(), zoom: tracking.targetZoom ?? zoom,
+    offset, duration: reducedMotion() ? 0 : first ? 450 : 260 };
+  if (tracking.ahead) {
+    // Leave the upcoming street in view, keeping the arrow clear of the panel.
+    const { height } = visibleRect();
+    offset[1] += Math.round(Math.max(0, Math.min(height * 0.19, height / 2 - 28)));
+    camera.pitch = riding ? 43 : 32;
+    camera.bearing = tracking.bearing ?? E.map.getBearing();
+    if (riding && !first && camera.duration) tracking.rider?.steady(offset);
+  } else {
+    camera.bearing = 0;
+    camera.pitch = E.is3d ? 60 : 0;
+  }
+  E.map.easeTo(camera, { uwMe: true });
+}
+// Rotation changes the space left by the plan. Refit the saved route only
+// while the user is still looking at the overview that Finish set.
+function fitFinishedRoute(bounds) {
+  fit(bounds, { maxZoom: 16, extra: 6, duration: 0, bearing: 0, pitch: E.is3d ? 60 : 0 });
+  E.finishedView = { bounds, day: E.day, camera: camKey() };
+}
+const fitTracking = rafThrottle(() => {
+  const view = E.finishedView;
+  if (view) {
+    if (view.day === E.day && view.camera === camKey() && !E.ui.card && !E.walking && E.ui.tab === 'plan') {
+      fitFinishedRoute(view.bounds);
+    } else E.finishedView = null;
+  }
+  if (tracking?.overview) fitActiveRoute(0);
+  else centerOnMe(false);
+});
 function showMe(pos, info = {}) {
   resume.block();
-  if (!E.map) return;
+  if (!E.map || (tracking && tracking.id !== info.id)) return;
+  // A delayed callback must not rewind the rider or announce an earlier turn.
+  if (tracking && (pos.timestamp < tracking.timestamp || pos.timestamp > Date.now() + 1000)) return;
   const ll = [pos.coords.longitude, pos.coords.latitude];
-  if (!meMarker) meMarker = new maplibregl.Marker({ element: h('div.uw-me', h('span')) }).setLngLat(ll).addTo(E.map); else meMarker.setLngLat(ll);
+  if (!meMarker) {
+    const element = h('div.uw-me', { role: 'img', 'aria-label': 'My location' }, h('span'));
+    meMarker = new maplibregl.Marker({ element, rotationAlignment: 'map', pitchAlignment: 'viewport' }).setLngLat(ll).addTo(E.map);
+  } else meMarker.setLngLat(ll);
+  if (tracking) {
+    clearTimeout(tracking.timer);
+    const age = Math.max(0, Date.now() - pos.timestamp);
+    tracking.timer = setTimeout(staleFix, Math.max(0, FIX_LIFETIME_MS - age));
+    tracking.stale = age >= FIX_LIFETIME_MS;
+    const { accuracy } = pos.coords;
+    tracking.accuracy = accuracy;
+    tracking.timestamp = pos.timestamp;
+    tracking.speed = pos.coords.speed;
+    tracking.still = pos.coords.speed === 0;
+    if (tracking.stale) tracking.guide?.stale();
+    else tracking.hint = tracking.guide?.update(ll, accuracy, pos.timestamp);
+    tracking.heading = tracking.stale ? null : tracking.course(ll, pos.coords, pos.timestamp);
+    if (tracking.heading != null) {
+      tracking.bearing = tracking.heading;
+      meMarker.setRotation(tracking.heading);
+    }
+    updateTracking();
+    centerOnMe(info.first);
+    return;
+  }
+  // Programmatic watches still move the dot without taking control of the camera after the first fix.
   if (info.first === false) return;
-  zeroPadding();
-  // the camera now sits on the viewer's position: a presenter's view leaves the camera out until they move it
   E.camOnMe = true;
+  writeHash(); writeHash.flush();
+  zeroPadding();
   E.map.flyTo({ center: ll, zoom: Math.max(E.map.getZoom(), 15), offset: visOffset(), essential: false }, { uwMe: true });
-  follow.changed();
 }
+
 function buildFabs() {
   const ui = E.ui;
   // standalone: the browser's own permission prompt is the only dialog. In a host that locates for us (Instafy Studio:
-  // caps.location "host") the host asks once for the whole app and shows who got the position (locate.js);
+  // caps.location "host") the host handles permission and shows who got the position (locate.js);
   // the button hides only when a host says it can't share the position at all (caps.geolocation false, host.js)
-  ui.addButton({ id: 'uw-locate', title: 'Show my location', html: ui.icon('locate'), onClick: () => {
-    if (locator.locate({ watch: false, highAccuracy: true })) ui.toast('Finding you…', 1500);
+  if (E.config.plan?.days?.length) ui.buildMapLayers();
+  E.locateButton = ui.addButton({ id: 'uw-locate', title: 'Show my location', html: ui.icon('locate'), onClick: () => {
+    if (tracking) { recenter(); return; }
+    stopWalk();
+    if (locateOnce && locator.mode !== 'host') locator.stop(locateOnce);
+    locateOnce = locator.locate({ watch: false, highAccuracy: true });
+    if (locateOnce) ui.toast('Finding you…', 1500);
   } });
-  E.btn3d = ui.addButton({ id: 'uw-3d', title: 'Toggle 3D', label: '3D', cls: 'uw-fab-text', adjust: '3D view', onClick: () => set3d(!E.is3d) });
-  ui.addButton({ id: 'uw-reset', title: 'Reset view', html: ui.icon('reset'), adjust: 'Show the whole map', onClick: () => { stopWalk(); home(true); } });
-  // compass: appears only when the map is turned (two-finger twist) or tilted outside 3D; tap = north up again
+  if (!ui.layerDialog) E.btn3d = ui.addButton({ id: 'uw-3d', title: 'Toggle 3D', label: '3D', cls: 'uw-fab-text', adjust: '3D view', onClick: () => set3d(!E.is3d) });
+  const overview = ui.addButton({ id: 'uw-reset', title: 'Overview', html: ui.icon('reset') + '<span></span>', adjust: 'Show the whole map', onClick: () => {
+    if (tracking) return fullRoute();
+    if (routeChoices(E.config.plan)) return showPlanDay();
+    stopWalk(); home(true);
+  } });
+  // The compass doubles as the orientation switch during a watch.
   const comp = ui.addButton({ id: 'uw-compass', title: 'Point north', html: ui.icon('compass'), onClick: () => {
+    if (tracking) return toggleCourse();
     zeroPadding(); E.map.easeTo({ bearing: 0, pitch: E.is3d ? E.map.getPitch() : 0, duration: reducedMotion() ? 0 : 500 });
   } });
-  const needle = comp.firstElementChild;
-  const upd = rafThrottle(() => {
+  const needle = comp.firstElementChild, caption = h('span');
+  comp.append(caption);
+  const syncHint = ui.compassHint(comp);
+  syncHint('');
+  const orient = () => {
     const b = E.map.getBearing(), p = E.map.getPitch();
-    const show = Math.abs(b) > 1 || (!E.is3d && p > 1);
-    if (comp.hidden === show) { comp.hidden = !show; layoutNotes(); }
+    const show = tracking ? tracking.following || (!tracking.overview && Math.abs(b) > 1)
+      : Math.abs(b) > 1 || (!E.is3d && p > 1);
+    if (comp.hidden === show) {
+      const focused = document.activeElement === comp;
+      comp.hidden = !show;
+      if (!show) syncHint(caption.textContent);
+      if (focused && !show && tracking && !tracking.following) E.locateButton.focus({ preventScroll: true });
+      layoutNotes();
+    }
     if (needle) needle.style.transform = `rotate(${-b}deg)`;
-  });
+  };
+  E.syncCompass = () => {
+    group?.syncGuidance();
+    const focused = document.activeElement;
+    // Keep Recenter and Full route in the same slots while panning or rotating.
+    // The optional north reset comes last in both visual and keyboard order.
+    if (tracking?.following && overview.nextElementSibling === comp) overview.before(comp);
+    else if (!tracking?.following && comp.nextElementSibling === overview) overview.after(comp);
+    if (E.btn3d) E.btn3d.hidden = !!tracking;
+    E.locateButton.hidden = !!tracking?.following;
+    E.locateButton.classList.toggle('uw-recenter', !!tracking);
+    overview.hidden = !!tracking?.overview;
+    overview.title = tracking ? 'Full route' : 'Overview';
+    overview.setAttribute('aria-label', overview.title);
+    overview.lastElementChild.textContent = tracking ? overview.title : '';
+    caption.textContent = tracking ? (tracking.following && !tracking.ahead ? 'Face ahead' : 'Face north') : '';
+    comp.setAttribute('aria-label', caption.textContent || 'Point north');
+    syncHint(caption.textContent);
+    orient();
+    if (focused === overview && overview.hidden) E.locateButton.focus({ preventScroll: true });
+    if (focused === E.locateButton && E.locateButton.hidden) comp.focus({ preventScroll: true });
+  };
+  const upd = rafThrottle(orient);
   comp.hidden = true;
   E.map.on('rotate', upd); E.map.on('pitch', upd); upd();
 }
-function set3d(on) {
-  const map = E.map, terrain = !!E.config.basemap?.terrain;
+function set3d(on, move = true) {
+  if (tracking?.following && tracking.ahead) return;
+  if (tracking?.overview) pauseTracking();
+  const map = E.map;
   E.is3d = !!on;
-  E.btn3d.textContent = on ? '2D' : '3D';
-  E.btn3d.setAttribute('aria-pressed', String(!!on));
-  if (terrain) {
-    const bm = E.config.basemap || {};
-    const ex = typeof bm.exaggeration === 'number' ? clamp(bm.exaggeration, 0.5, 3) : 1.35;
-    try {
-      if (on) map.setTerrain({ source: 'uw--dem', exaggeration: ex }); else map.setTerrain(null);
-      // basemap.relief keeps the soft hillshade in 2D too (mountains read at country zoom)
-      map.setLayoutProperty('uw--hillshade', 'visibility', on || bm.relief ? 'visible' : 'none');
-    } catch (e) { E.error('terrain toggle failed: ' + e.message, e); }
+  if (E.btn3d) {
+    E.btn3d.textContent = on ? '2D' : '3D';
+    E.btn3d.setAttribute('aria-pressed', String(!!on));
   }
+  E.ui.syncTilt();
+  try { E.outdoor?.syncTerrain(); } catch (e) { E.error('terrain toggle failed: ' + e.message, e); }
   if (on) map.setSky(skyFor(lookFor(E.config.basemap?.theme || 'auto', E.hour, !!E.config.time?.enabled).dark, E.look));
-  zeroPadding();
-  map.easeTo({ pitch: on ? 60 : 0, bearing: on ? (map.getBearing() || -18) : map.getBearing(), duration: reducedMotion() ? 0 : 900 });
+  if (move) {
+    zeroPadding();
+    const hiking = E.config.plan?.kind === 'hikes';
+    const bearing = !hiking && !tracking && on ? (map.getBearing() || -18) : map.getBearing();
+    const pitch = on ? (hiking ? 45 : 60) : 0;
+    // Fit the tilted overview with room for raised terrain. Keep a deliberate pan or shared camera.
+    const overview = hiking && E.config.plan.days[E.day];
+    if (overview && !tracking && !E.viewTouched && !E.linkCamera && !E.ui.card && !E.walking) {
+      fitPlanDay(overview, 650, pitch);
+    } else map.easeTo({ pitch, bearing, duration: reducedMotion() ? 0 : 900 });
+  }
   E.emit('3d', { on: E.is3d });
 }
 
@@ -1502,7 +2439,7 @@ function applyVotesState() {
     if (L.type !== 'points' || L.error) continue;
     for (const f of L.data.features) {
       const id = f.properties.id; const mine = v[id] || null;
-      if (mine) E.map.setFeatureState({ source: L.sources[0], id }, { vote: mine });
+      if (mine && canVote(L, id)) E.map.setFeatureState({ source: L.sources[0], id }, { vote: mine });
     }
   }
 }
@@ -1542,24 +2479,32 @@ function noFade(map) {
 }
 
 // ---------------- boot ----------------
-function hasWebGL() { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } }
-
 async function boot() {
   const root = document.getElementById('app') || document.body.appendChild(h('div#app'));
   const ui = E.ui = new UI(root, E);
+  ui.mediaChanged = () => nav.publish(true);
   ui.hostInsets = { ...hostLink.insets };
-  Object.assign(E, { select, clearSelection, setTime, setVibe, setDay, setLayerVisible, walk, refInfo, toggleCompare, renderPlaces,
+  Object.assign(E, { select, clearSelection, setTime, setVibe, setDay: chooseDay, showPlanDay, setLayerVisible, walk, refInfo, toggleCompare, renderPlaces,
+    followMe: startTracking, set3d, refreshPlan: renderPlan,
+    outdoorDraft: (name, suffix) => draftAct({ id: outdoorLayer }, null, name, suffix),
     walkDay: (d) => { const f = dayRouteFeature(d); walk(d.route, f?.properties.id); },
+    dayRouteFeature, routeTravelMode,
     dayWalkLabel: (d) => walkLabel(dayRouteFeature(d)?.properties.mode) });
   E.onLayout = (side) => { syncMapSize(); placeAttribution(side); layoutNotes(); };
-  E.onSnap = () => { setTimeout(layoutNotes, 460); follow.changed(); };
+  E.onSnap = () => { setTimeout(layoutNotes, 460); if (tracking && meMarker) fitTracking(); group?.reframe(); follow.changed(); };
   // a map that can't draw shows why at once: a host waiting for its first view ("ready", host.js) stops waiting. Its
   // ready mark stays "false": the card keeps its picture rather than one of the message, and a page check says the
   // page never drew
   E.onFatal = () => E.emit('ready', { title: document.title });
-  E.onView = () => follow.changed();
+  E.onView = () => { syncDayPins(); follow.changed(); };
   // opening the Plan tab shows its day on the map (before, nothing happened until "next", and a 1-day plan never applied)
-  E.onTab = (id) => { if (id === 'plan' && E.day == null && E.config?.plan?.days?.length && E.map) setDay(0); navChanged(); };
+  E.onTab = (id, previous) => {
+    E.tabTouched = true;
+    if (E.sel?.layer === outdoorLayer) clearSelection({ silent: true });
+    if (id === 'plan' && E.day == null && E.config?.plan?.days?.length && E.map) setDay(0);
+    else if (id === 'plan' && previous === 'places' && !tracking && !E.Q && E.day != null) fitPlanDay(E.config.plan.days[E.day], 350);
+    navChanged();
+  };
   Object.assign(E, { setLens, lensId: () => E.Q?.lens ?? null, renderTune, openSheet: (n) => E.ui.openSheet(n),
     layerBusy: (L) => !!E.bind && E.bind.all().some((j) => j.mode === 'layer' && j.layer === L.id),
     layerNote: (L) => {
@@ -1592,6 +2537,8 @@ async function boot() {
   if (/(^|[#&])bind=host(&|$)/.test(location.hash) || config.bind?.host === true) hostHint = true;
   document.title = config.title || 'Map'; bridgeTitle(document.title);
   if (Array.isArray(config.bind?.parentOrigins)) hostLink.setOrigins(config.bind.parentOrigins);
+  E.defaultActivity = isActivity(config.defaultActivity) ? config.defaultActivity : null;
+  if (!config.plan?.days?.length) hostLink.preferActivity(E.defaultActivity);
   // theme preset + custom tokens (before the site's own stylesheet, which can still override any --uw-* token)
   E.theme = applyTheme(config.theme);
   // a site's own stylesheet (config "css"), loaded after engine.css so it can override the chrome
@@ -1600,6 +2547,21 @@ async function boot() {
   }
   ui.setTitle(config.title || 'Map', config.subtitle);
   const hash = readHash();
+  E.reloadState = takeReload(window);
+  // A follow-up can reorder or remove hikes. A stale selection must never open on a different trail.
+  if (config.plan?.kind === 'hikes' && hash.s?.startsWith('trailheads:')) {
+    const index = config.plan.days.findIndex(d => d.items?.some(it => it.ref && refOf(it.ref.layer, it.ref.id) === hash.s));
+    if (index >= 0) hash.d = index + 1;
+    else { hash.d = 1; delete hash.s; delete hash.at; }
+  }
+  // A new plan may have a different base and a wider walk than its first draft.
+  // Keep the day, a card, a shared camera and any pan the viewer made.
+  if (E.reloadState?.refit) delete hash.at;
+  if (E.reloadState?.autoBase && hash.card === false) delete hash.s;
+  E.linkCamera = !!hash.at;
+  E.requestedPlaces = [...new Set([config.expect, config.asked].filter(Array.isArray).flat().map((p) => p?.name).filter((n) => typeof n === 'string' && n.trim()))];
+  const requested = !config.layers?.length && E.requestedPlaces.length > 0;
+  E.untouchedStarter = !hash.at && requested;
   const hasGrid = (config.layers || []).some((l) => l.type === 'grid');
   E.vibeOn = config.vibe ? config.vibe.enabled !== false : hasGrid;
   E.hour = clamp(hash.t ?? config.time?.default ?? 14, 0, 24);
@@ -1616,13 +2578,32 @@ async function boot() {
   // v0.2 side files, fetched only when the config asks for them (a speculative 404 is an error on static hosts)
   const metricsPromise = qcfg && qcfg.metrics !== false && (Array.isArray(qcfg.criteria) && qcfg.criteria.length || typeof qcfg.metrics === 'string') ? fetchJSON(typeof qcfg.metrics === 'string' ? qcfg.metrics : 'data/metrics.json').catch((e) => e)
     : typeof config.signal?.metrics === 'string' ? fetchJSON(config.signal.metrics).catch((e) => e) : null;
-  const photosPromise = config.photos ? fetchJSON(config.photos.data || 'data/photos.json').catch((e) => e) : null;
+  // Start configured features alongside the basemap. Plain trips don't fetch the
+  // comparison engine, street photo catalogue or an embedded scene viewer.
+  const outdoorModules = loadOutdoor(config);
+  const questionModule = qcfg && import('./question.js').then(m => m.Question).catch(() => null);
+  const streetModule = config.links?.streetviewEmbeds && import('./street-view.mjs').catch(() => null);
+  const photosPromise = config.photos && Promise.all([
+    fetchJSON(config.photos.data || 'data/photos.json'), import('./photos.js'),
+  ]).catch(e => e);
   // `uw host` also says when the site has a bound.json, so a forgotten "bind" key never hides the buttons there
   const bindCfg = config.bind && typeof config.bind === 'object' ? config.bind : config.bind === true || (hostBound && config.bind !== false) ? {} : null;
   const boundPromise = bindCfg && bindCfg.manifest !== false ? fetchText(typeof bindCfg.manifest === 'string' ? bindCfg.manifest : 'bound.json').catch((e) => e) : null;
 
   if (typeof maplibregl === 'undefined') { E.error('maplibre-gl failed to load'); ui.fatal('The map library did not load', 'Check that engine/vendor/maplibre-gl.js is present.'); return; }
-  if (!hasWebGL()) { E.error('WebGL not available'); ui.fatal('This device can’t draw the map', 'WebGL is turned off or not supported in this browser. Try another browser or device.'); return; }
+  const dataPromises = (config.layers || []).map((d) => (typeof d?.data === 'string' ? fetchJSON(d.data, d).catch((e) => e) : Promise.resolve(d?.data)));
+  const airPromise = config.air?.enabled !== false && config.air?.data ? fetchJSON(config.air.data).catch((e) => e) : null;
+
+  // Put the saved day in the sheet before graphics setup. Street tiles, the style and the
+  // interactive pins can arrive later. Start the map immediately and keep the host ready signal.
+  const trip = !!config.plan?.days?.length;
+  // Only a standalone capture needs the card artwork. Keep it off the Studio frame's load path.
+  const cover = window.parent === window && (trip || E.defaultActivity)
+    ? import('./route-cover.mjs').catch(() => null) : null;
+  if (trip && !qcfg && !config.compare && !hash.s && !hash.p && !E.reloadState?.card &&
+      (!E.reloadState?.tab || E.reloadState.tab === 'plan')) {
+    ui.previewPlan(config.plan, (hash.d ?? 1) - 1);
+  }
 
   const v = config.view || {};
   // without terrain, pitch stops at 72: steeper, the sky meets bare tile edges (ENGINE-SPEC-v0.2 §12.1)
@@ -1632,7 +2613,15 @@ async function boot() {
   if (hash.at) Object.assign(opts, { center: [hash.at[0], hash.at[1]], zoom: hash.at[2], bearing: hash.at[3] || 0, pitch: hash.at[4] || 0 });
   else if (v.bounds && !v.center) { opts.bounds = v.bounds; opts.fitBoundsOptions = { padding: ui.padding(), maxZoom: maxZoomFor(v) }; }
   let map;
-  try { map = E.map = new maplibregl.Map(opts); } catch (e) { E.error('map init failed: ' + e.message, e); ui.fatal('The map could not start', e.message); return; }
+  // MapLibre requests WebGL itself. Probing a second canvas consumes another context on phones.
+  try { map = E.map = new maplibregl.Map(opts); }
+  catch (e) {
+    if (/WebGL/i.test(e.message)) {
+      E.error('WebGL not available');
+      ui.fatal('This device can’t draw the map', 'WebGL is turned off or not supported in this browser. Try another browser or device.');
+    } else { E.error('map init failed: ' + e.message, e); ui.fatal('The map could not start', e.message); }
+    return;
+  }
   // the basemap's look (labels, overrides, day / night) as soon as the style is in, before its first frame: 'load'
   // waits for every tile, and until then a dark page drew the style's light colours (a white map for seconds). It goes
   // in without a fade (noFade) until the map is drawn (ready), so the first frame already has it
@@ -1643,7 +2632,12 @@ async function boot() {
   window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (E.look) E.look.state.dark = -1; applyLook(); });
   try { new MutationObserver(() => { if (E.look) E.look.state.dark = -1; applyLook(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-uw-host-theme'] }); } catch { /* old browsers */ }
   // a gesture on the map ends the first view (refitFirstView); a new frame size refits it, also while the tiles load
-  map.on('movestart', (e) => { if (e.originalEvent) E.viewTouched = true; });
+  map.on('movestart', (e) => {
+    if (!e.originalEvent) return;
+    E.viewTouched = true;
+    E.finishedView = null;
+    if (E.sel?.planView) E.sel.planView.camera = null;
+  });
   map.on('resize', () => requestAnimationFrame(refitFirstView));
   // the container's size, always (syncMapSize): our own observer, which keeps every callback, plus the window's resizes
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => syncMapSize()).observe(ui.mapEl);
@@ -1656,37 +2650,49 @@ async function boot() {
   // again at once (it stayed fitted to the frame as it was, zoomed out, until 'load')
   if (!hash.at && !hash.s) E.firstView = camKey();
   placeAttribution(ui.side);
+  let warnedAboutStreets = false, streetsToast;
   map.on('error', (e) => {
     const msg = e?.error?.message || String(e?.error || 'map error');
     // the style itself did not load (missing, not JSON, not a valid style): the map never draws, so say why at once
     if (!styleIn && !e?.sourceId && !e?.tile) { E.error('map style: ' + msg, e?.error); ui.fatal("This map couldn't load its look", `${typeof opts.style === 'string' ? opts.style : 'style'}: ${msg}`); return; }
+    if (!warnedAboutStreets && config.plan?.days?.length && (e.sourceId === 'openmaptiles' || e.tile?.source === 'openmaptiles')) {
+      warnedAboutStreets = true;
+      streetsToast?.remove();
+      ui.toast('Some streets could not load. The itinerary is still available.', 6500);
+    }
     if (e?.sourceId || e?.tile || /tile|Failed to fetch|NetworkError|AJAXError|404|403/i.test(msg)) { console.warn('[map] tile/source issue (non-fatal):', msg); (window.__uwWarnings ||= []).push(msg); return; }
     E.error('map: ' + msg, e?.error);
   });
   map.on('styleimagemissing', (e) => { try { handleMissing(map, e.id); } catch (err) { console.warn('[map] image', e.id, err.message); } });
 
-  const dataPromises = (config.layers || []).map((d) => (typeof d?.data === 'string' ? fetchJSON(d.data, d).catch((e) => e) : Promise.resolve(d?.data)));
-  const airPromise = config.air?.enabled !== false && config.air?.data ? fetchJSON(config.air.data).catch((e) => e) : null;
-
-  await new Promise((res) => { if (map.loaded()) res(); else map.once('load', res); });
+  // The itinerary, place data and route geometry are local. They can be used once the style exists,
+  // even when a remote tile server is slow. The ready mark below still waits for the map to draw.
+  if (trip) {
+    const waiting = setTimeout(() => { if (!warnedAboutStreets && !map.loaded()) streetsToast = ui.toast('Loading streets…', 5000); }, 1800);
+    map.once('load', () => { clearTimeout(waiting); streetsToast?.remove(); });
+  }
+  // Subscribe to the first plan even if the viewer opened between the first pin and the first day.
+  const startOnStyle = trip || requested || (hostHint && awaitsFirstPlan(config));
+  const styleReady = new Promise((res) => { if (map.loaded() || (startOnStyle && styleIn)) res(); else map.once(startOnStyle ? 'style.load' : 'load', res); });
+  const Question = await questionModule;
+  if (qcfg && !Question) {
+    E.error('question.js failed to load');
+    ui.fatal('The comparison could not load', 'Reload the map or check that engine/question.js is present.');
+    return;
+  }
+  await styleReady;
   syncMapSize();
   try {
     E.hour = E.hour; E.night = isNight(E.hour);
     map.setGlobalStateProperty('hour', E.hour % 24);
     map.setGlobalStateProperty('night', E.night);
     map.setGlobalStateProperty('vibe', E.vibe);
-    const b = config.basemap || {};
     // globe only for world / continent maps (zoom < 5): below ~z12 MapLibre's globe can't ease gestures around the
     // finger ("Easing around a point is not supported under globe projection"); a style.json "projection" wins
     if (!map.getStyle().projection && (config.view?.zoom ?? 1.6) < 5) { try { map.setProjection({ type: 'globe' }); } catch { /* older style spec */ } }
     if (!E.look) basemapLook(map, config); // the style came in before its listener (never with a style URL)
     E.layers = new Layers(E);
-    if (b.terrain || b.relief) {
-      // hillshade goes under the water fills: the DEM also shades the sea floor, which reads as smudges on the ocean
-      const water = map.getStyle().layers.find((l) => l.type === 'fill' && /^water/.test(l.id));
-      ensureTerrainSources(map, water ? water.id : E.layers.firstSymbol, { visible: !!b.relief });
-      if (b.relief && !b.terrain) b.terrain = true;
-    }
+    E.outdoor = outdoorStyle(E, await outdoorModules);
     const defs = config.layers || [];
     const datas = await Promise.all(dataPromises);
     E.prefetch = new Map(defs.map((d, i) => [d?.id, datas[i]]));
@@ -1707,7 +2713,7 @@ async function boot() {
         planSummary: () => planSummary(),
         routeSummary: () => routeSummary(),
         // a day's own walk/ride (not the day's length): say what it is
-        dayDuration: (d) => { const f = dayRouteFeature(d); const m = f?.properties?.duration_min; if (m == null) return f?.properties?.duration || null; const [em, lab] = walkLabel(f.properties.mode); return `${em} ${Math.round(m)} min ${lab.split(' ')[0].toLowerCase()}`; } });
+        dayDuration: (d) => { const f = dayRouteFeature(d); const m = f?.properties?.duration_min; if (m == null) return f?.properties?.duration || null; const [em, , mode] = walkLabel(f.properties.mode); return `${em} ${Math.round(m)} min ${mode}`; } });
       E.Q.lens = E.Q.lenses.some((l) => l.id === (hash.l !== undefined ? hash.l : qcfg.lens)) ? (hash.l !== undefined ? hash.l : qcfg.lens) : null;
       if (hash.w) E.Q.setUserWeights(hash.w);
       E.Q.resolve();
@@ -1722,6 +2728,11 @@ async function boot() {
       if (E.layers.byId.has(def.id)) { E.error(`duplicate layer id "${def.id}"`); continue; }
       const L = await addLayer(def, datas[i]);
       if (L.type === 'grid' && L.expert) { L.group = def.group || 'Expert'; if (!/est\.|estimate/.test(L.title)) L.title += ' (estimate)'; }
+    }
+    // Older trips often lack explicit day.route links. Use only a unique match for the entire ordered walk.
+    for (const [i, layer] of dayWalks(config.plan?.days, defs, (id) => E.layers.byId.get(id)?.data?.features)) {
+      config.plan.days[i].route = layer;
+      E.planRoutes.add(layer);
     }
     selLayersReady();
     revealLayersReady();
@@ -1739,10 +2750,18 @@ async function boot() {
       applyRank();
       applyBudgets();
     }
+    if (streetModule) {
+      const scene = await streetModule;
+      if (scene) ui.streetView = new scene.StreetView(ui); // otherwise keep the external link
+    }
     if (photosPromise) {
-      const pj = await photosPromise;
-      if (pj instanceof Error) console.warn(`[map] photos: ${pj.message}`);
-      else { E.photos = new Photos(E, pj, config.photos); if (!(config.attribution ||= []).includes(E.photos.attribution)) config.attribution.push(E.photos.attribution); }
+      const result = await photosPromise;
+      if (result instanceof Error) console.warn(`[map] photos: ${result.message}`);
+      else {
+        const [catalogue, { Photos }] = result;
+        E.photos = new Photos(E, catalogue, config.photos);
+        if (!(config.attribution ||= []).includes(E.photos.attribution)) config.attribution.push(E.photos.attribution);
+      }
     }
     buildNotes();
     if (airPromise) { const a = await airPromise; if (a instanceof Error) { E.error(`air: couldn't load ${config.air.data} (${a.message})`); ui.toast('⚠️ Air data failed to load', 3500); } else {
@@ -1757,6 +2776,8 @@ async function boot() {
     for (const k of ['time', 'vibe', 'air']) if (config[k]?.attribution) (config.attribution ||= []).push(config[k].attribution);
     placeAttribution(ui.side);
     buildFabs();
+    // A link already restored the exact camera. Keep the 3D switch and north reset in sync without moving it.
+    if (hash.at && map.getPitch() > 1) set3d(true, false);
     buildTabs();
     setTime(E.hour, { final: false });
     setVibe(E.vibe);
@@ -1816,15 +2837,54 @@ async function boot() {
   let reopened = false;
   try {
     if (E.layers) {
-      if (hash.d != null && config.plan?.days?.length) { setDay(hash.d - 1, { fly: !hash.at }); ui.showTab('plan', false); }
-      if (hash.s) { const i = hash.s.indexOf(':'); if (i > 0) reopened = select(hash.s.slice(0, i), hash.s.slice(i + 1), { fly: !hash.at }); }
+      const trip = config.plan?.days?.length && (hash.d != null || (ui.tab === 'plan' && E.day == null && !hash.s && !hash.p && !ui.card));
+      if (trip) {
+        ui.showTab('plan', false);
+        if (!ui.side) ui.setSnap('half', false);
+        setDay((hash.d ?? 1) - 1, { fly: !hash.at && !E.viewTouched });
+      }
+      if (hash.s?.startsWith(outdoorLayer + ':')) {
+        // The optional snapshot must never hold up the trip, or steal focus after the user acts.
+        const id = hash.s.slice(outdoorLayer.length + 1), before = E.sel;
+        Promise.resolve(E.outdoor.network?.loading).then(() => {
+          if (E.sel === before && !E.pin && !E.viewTouched && !selectOutdoor(id, { fly: !hash.at })) {
+            ui.toast('This outdoor section is unavailable.');
+          }
+        });
+      } else if (hash.s) {
+        const i = hash.s.indexOf(':'), closed = hash.d != null && hash.card === false;
+        if (i > 0 && !(closed && E.sel && refOf(E.sel.layer, E.sel.id) === hash.s)) reopened = select(hash.s.slice(0, i), hash.s.slice(i + 1), { fly: !hash.at, card: !closed });
+      }
       else if (hash.p && hash.p.length === 2 && hash.p.every(isFinite)) dropPin(hash.p);
     }
   } catch (e) { E.error('restoring the shared link failed: ' + e.message, e); }
   restoreAfterReload(reopened);
+  if (E.day == null) hostLink.preferActivity(E.defaultActivity);
+  groupReady = true;
+  mountGroup();
 
+  if (cover) {
+    const artwork = await cover;
+    if (artwork) window.addEventListener('instafy:thumbnail', () => {
+      const day = config.plan?.days?.[E.day], route = dayRouteFeature(day);
+      if ((!route && trip) || E.walking || tracking || group?.active || ui.card || E.pin) return;
+      const p = route?.properties, layer = E.layers.byId.get(day?.route);
+      artwork.drawCover({
+        map, root: ui.root, geometry: route?.geometry, activity: (day && routeActivity(day)) || E.defaultActivity,
+        color: layer && (routeColor(layer, p) || keywordInk(layer.style.color, E.look.state.dark > 0.5)),
+        stats: p && routeStats(p), stop: p?.to != null ? stopInfo(p.to)?.props : null,
+        noStreets: warnedAboutStreets && !map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation' }).length,
+        visits: Array.isArray(p?.via) ? p.via.slice(0, 6).map(id => stopInfo(id)?.f) : [],
+      });
+    }, { once: true });
+  }
+
+  // Studio can show usable local content before tiles arrive. The capture marker still waits for the map.
+  const showNow = (trip && ui.tab === 'plan' && E.day != null) || (requested && ui.tab === 'about');
+  const showSite = () => { E.emit('ready', { title: config.title || '' }); navStart(); follow.start(); };
+  if (showNow) showSite();
   let done = false;
-  const ready = () => { if (done) return; done = true; fadeBack(); window.__uwReady = true; document.documentElement.dataset.uwReady = '1'; document.documentElement.setAttribute('data-instafy-ready', 'true'); E.emit('ready', { title: config.title || '' }); navStart(); follow.start(); };
+  const ready = () => { if (done) return; done = true; fadeBack(); window.__uwReady = true; document.documentElement.dataset.uwReady = '1'; document.documentElement.setAttribute('data-instafy-ready', 'true'); if (!showNow) showSite(); };
   map.once('idle', () => { collapseAttribution(); layoutNotes(); ready(); });
   map.triggerRepaint();
   setTimeout(ready, 15000);
@@ -2161,17 +3221,15 @@ function revealFor(L, f) {
     if (T.shown && (!T.budgetIds || T.budgetIds.includes(g.properties.id))) continue;
     layers.set(T.id, [g.properties.id]);
     const gp = g.properties;
-    pts.push({ type: 'Feature', geometry: g.geometry, properties: { id: gp.id, _layer: T.id, _icon: ensureIcon(E.map, gp._emoji || T.emoji || gp.emoji, gp._color || T.color, 30), _label: displayName(gp) } });
+    pts.push({ type: 'Feature', geometry: g.geometry, properties: { id: gp.id, _layer: T.id, _icon: ensureIcon(E.map, gp._emoji || T.emoji || gp.emoji, gp._color || T.color, 30, false, gp._placeIcon), _label: displayName(gp) } });
   }
   for (const R of E.layers.list) {
     if (R.type !== 'route' || R.error || R.shown) continue;
     if (R.def.time && E.config.time?.enabled && !inWindow(E.hour, R.def.time)) continue;
-    // a fixed colour as given; "letter" = this option's letter colour; otherwise ("walk", templates) the walk ink,
-    // which turns light at night (_color_n)
-    const fixed = typeof R.style.color === 'string' && parseColor(R.style.color) ? R.style.color : null;
-    const day = fixed || (R.style.color === 'letter' && o?.letter && o.color) || (R.style.color === 'walk' || R.style.color === 'letter' ? THEME_COLORS.walk : R.color);
-    const night = fixed || (R.style.color === 'letter' && o?.letter && o.color) || (R.style.color === 'walk' || R.style.color === 'letter' ? THEME_COLORS.walkNight : R.color);
-    for (const x of R.data.features) if (String(x.properties.for ?? x.properties.from) === p.id) {
+    for (const x of R.data.features) if (x !== tracking?.replacement && String(x.properties.for ?? x.properties.from) === p.id) {
+      const fixed = routeColor(R, x.properties) || (R.style.color === 'letter' && o?.letter && o.color);
+      const day = fixed || keywordInk(R.style.color);
+      const night = fixed || keywordInk(R.style.color, true);
       lines.push({ type: 'Feature', geometry: x.geometry, properties: { _color: day, _color_n: night, id: x.properties.id, _layer: R.id } });
       layers.set(R.id, [...(layers.get(R.id) || []), x.properties.id]);
     }
@@ -2271,8 +3329,7 @@ function addItemFeatures(lay, feats) {
     if (L.error || L.type !== 'points') return;
     for (const f of feats) {
       const p = f.properties, old = L.byFid.get(p.id);
-      const emoji = L.emoji || p.emoji, color = (typeof p.color === 'string' && p.color) || L.color;
-      p._icon = ensureIcon(E.map, emoji, color, L.size); p._emoji = emoji || ''; p._color = color;
+      E.layers.prepPoint(L, p);
       if (old) { resume.selection.replace(old); Object.assign(old, f); } else { L.data.features.push(f); }
       L.byFid.set(p.id, old || f);
     }
@@ -2450,6 +3507,18 @@ function outcomeFor(item) {
 }
 
 // ----- link-outs -----
+// A place opened from the plan can be an unnumbered pin, such as a bridge along a ride.
+function planPoint(L) {
+  return E.v2 && !E.Q && !E.config.compare && E.ui.tab === 'plan' && L.type === 'points';
+}
+function stopTravelMode(L, f) {
+  const d = E.config.plan?.days?.[E.day];
+  const listed = d?.items?.some((it) => it.ref?.layer === L.id && String(it.ref.id) === String(f.properties.id));
+  if (listed && d.hike) return 'transit';
+  if (listed || (planPoint(L) && !Array.isArray(L.def.links) && !E.config.links?.show)) {
+    return routeTravelMode(dayRouteFeature(d));
+  }
+}
 function linksFor(L, f) {
   const cfg = E.config.links && typeof E.config.links === 'object' ? E.config.links : null;
   if (L.def.links === false || E.config.links === false) return [];
@@ -2463,7 +3532,7 @@ function linksFor(L, f) {
     const d = cfg?.directions || {};
     let from = null;
     if (d.from?.layer) { const x = E.layers.byId.get(d.from.layer)?.byFid.get(String(d.from.id)); if (x) from = E.layers.featureCenter(E.layers.byId.get(d.from.layer), x); }
-    directions = { label: d.label, from, mode: d.mode };
+    directions = { label: d.label, from, mode: d.mode ?? stopTravelMode(L, f) };
   }
   const photo = E.photos?.photo(refOf(L.id, p.id));
   return buildLinks(p, at, { show, lookaround: cfg?.lookaround, directions, photo }).map((l) => ({ ...l, onClick: () => E.emit('link', { layer: L.id, id: p.id, kind: l.kind, url: l.url }) }));
@@ -2473,11 +3542,47 @@ function linksFor(L, f) {
 function runIntent(name, o = {}) {
   return E.bind.run(name, null, o).catch((e) => { E.error('intent failed: ' + e.message, e); E.ui.toast(`⚠️ ${e.message}`, 4000); });
 }
-/** "Ask in chat" on a place card, only inside a host that sent a layout (Instafy Studio): the host puts a reference to
- *  this place in the viewer's composer; nothing is sent until they type. Never runs anything itself. */
-function askAct(L, id, name) {
-  if (!hostLink.layout || !embedded()) return null;
-  return { emoji: '💬', label: 'Ask in chat', onClick: () => E.emit('ask', { layer: L.id, id, ref: refOf(L.id, id), name: String(name || '').slice(0, 120) }) };
+// A draft is a place name and optional itinerary reference, never a request to run the site's billable "ask" action.
+// Older viewers can copy the same text without exposing its URL, coordinates or the viewer's location.
+let pendingDraft = null;
+function finishDraft(result) {
+  if (!pendingDraft || result?.id !== pendingDraft.id || !['added', 'declined'].includes(result.state)) return false;
+  clearTimeout(pendingDraft.timer);
+  const { text } = pendingDraft;
+  pendingDraft = null;
+  if (result.state === 'added') E.ui.toast('Added to your draft. Review it in chat.');
+  else showPlaceText(text);
+  return true;
+}
+function showPlaceText(text) {
+  E.ui.dialog({ title: 'Copy this place into chat', body: [h('input.uw-input', { value: text, readonly: true, 'aria-label': 'Place for chat' })],
+    actions: [{ label: 'Close', onClick: () => E.ui.closeDialog() }] });
+}
+function draftAct(L, id, name, outdoorRef) {
+  if (!outdoorRef && (!hostLink.layout || !embedded())) return null;
+  const canDraft = () => hostLink.origin && hostLink.layout?.caps.draft;
+  const onClick = async () => {
+    const day = E.config.plan?.days?.[E.day];
+    const onDay = (r) => r?.layer === L.id && String(r.id) === String(id);
+    const visit = day && (onDay(day.focus) || day.items?.some((it) => onDay(it.ref)));
+    const stop = visit && dayStopNumbers(day, E.config.layers).get(refOf(L.id, id));
+    const unit = day?.hike ? 'Hike' : E.config.plan?.kind === 'routes' ? 'Route' : 'Day';
+    const suffix = outdoorRef || (visit ? ` (map · ${unit} ${E.day + 1}${stop ? ` · stop ${stop}` : ''})` : '');
+    // Keep the entire reference within Studio's 200 UTF-16 units, even for long names.
+    const place = String(name || L.title).replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim();
+    const text = place.slice(0, Math.min(170, 200 - suffix.length)).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + suffix;
+    if (!canDraft()) {
+      try { await navigator.clipboard.writeText(text); E.ui.toast('Place copied. Paste it into chat.'); }
+      catch { showPlaceText(text); }
+      return;
+    }
+    if (pendingDraft) return;
+    const draftId = 'place_' + crypto.getRandomValues(new Uint32Array(2)).join('_');
+    const timer = setTimeout(() => finishDraft({ id: draftId, state: 'declined' }), 3500);
+    pendingDraft = { id: draftId, timer, text };
+    window.parent.postMessage({ source: 'instafy-map', v: 1, type: 'draft', payload: { id: draftId, text } }, hostLink.origin);
+  };
+  return { label: canDraft() ? 'Add to chat' : 'Copy for chat', onClick };
 }
 function intentActs(place, item, opts = {}) {
   return (E.bind?.forPlace(place, item) || []).map((d) => {
@@ -2508,7 +3613,7 @@ E.token = (tok, ctx = {}) => {
   if (root === 'view') {
     // the camera sits on the viewer's own position (after "Show my location", until they pan): its center and bounds
     // are where the viewer is, which an intent would share with every viewer and keep in records; ask for a pin instead
-    if (E.camOnMe && (key === 'center' || key === 'bbox')) return undefined;
+    if (privateCamera() && (key === 'center' || key === 'bbox')) return undefined;
     if (key === 'center') { const c = E.map.getCenter(); return [round6(c.lng), round6(c.lat)]; }
     if (key === 'zoom') return Math.round(E.map.getZoom() * 100) / 100;
     if (key === 'bbox') { const b = E.map.getBounds(); return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(round6); }
@@ -2572,7 +3677,7 @@ E.command = (name, a) => {
   else if (name === 'setTime' && isFinite(a.hour)) setTime(a.hour, { final: true });
   else if (name === 'highlight') highlight(a.refs, a.ms);
   else if (name === 'reload') softReload(a);
-  else if (name === 'navigate' && (a.dir === 'back' || a.dir === 'forward')) nav.go(a.dir);
+  else if (name === 'navigate' && (a.dir === 'back' || a.dir === 'forward')) navigate(a.dir);
 };
 // "reload" (the site changed: the reload Instafy sends a changed site, which `uw host` pushes over SSE, or the host's ↻):
 // reload in place and come back where the viewer was. The hash already holds camera, selection, lens, layers, time;
@@ -2582,12 +3687,22 @@ function softReload(a = {}) {
   if (reloading) return;
   reloading = true;
   const picked = resume.selection.reloading(), card = !!E.ui?.card;
+  const firstPlan = a.firstPlan === true && !E.config?.plan?.days?.length;
+  const updating = firstPlan || E.reloadState?.firstPlan || E.config?.plan?.draft;
+  const day = E.config?.plan?.days?.[E.day];
+  const autoBase = !!(updating && day?.focus && E.sel && !E.ui?.card &&
+    day.focus.layer === E.sel.layer && String(day.focus.id) === E.sel.id);
+  const refit = !!(updating && !E.linkCamera && !E.viewTouched && !E.ui?.card && !E.pin && (!E.sel || autoBase));
+  const openPlan = firstPlan && !E.tabTouched && !E.ui?.card;
+  const state = { ...(updating && { firstPlan, autoBase, refit }),
+    snap: openPlan ? 'half' : E.ui?.snap, tab: openPlan ? 'plan' : E.ui?.tab,
+    card, picked, note: reloadNote(a) };
   try { writeHash.flush(); } catch { /* */ }
-  stashReload(window, { snap: E.ui?.snap || null, tab: E.ui?.tab || null, card, picked, note: reloadNote(a) });
+  stashReload(window, state);
   setTimeout(() => location.reload(), 120);
 }
 function restoreAfterReload(reopened) {
-  const s = takeReload(window); if (!s) return;
+  const s = E.reloadState; if (!s) return;
   try {
     // the hash holds the selection, not whether its card was open: a day of the Plan selects its base with no card, and
     // that card came back over the Plan after each reload. A card that was closed stays closed; the selection stays
@@ -2596,6 +3711,7 @@ function restoreAfterReload(reopened) {
     if (typeof s.tab === 'string' && s.tab !== 'card' && !E.ui.card && E.ui.panels[s.tab]) E.ui.showTab(s.tab, false);
     if (!E.ui.side && ['peek', 'half', 'full'].includes(s.snap) && !E.ui.card) E.ui.setSnap(s.snap, false);
   } catch { /* the tab is gone after the change */ }
+  if (s.firstPlan && !s.note) return; // the new day list is the notification
   E.ui.toast(s.note ? `↻ ${s.note}` : '↻ Map updated', 2600);
 }
 function renderProgress() {
@@ -2666,8 +3782,12 @@ function showFeatureCard2(L, f, o = {}) {
   const links = isPoint ? linksFor(L, f) : [];
   // where the place came from, in plain words; a place a fallback found says so until a full answer replaces it
   const foot = sourceLine(p);
-  const base = { kind: 'feature', v2: true, layer: L.id, id: p.id, ref: item.ref, title, subtitle, emoji: p._emoji || L.emoji || p.emoji || '', color: p._color || L.color,
-    letter: opt?.letter || null, context: isCtx, links, foot, refresh: !!o.refresh };
+  const base = { kind: 'feature', v2: true, layer: L.id, id: p.id, ref: item.ref, title, subtitle, placeIcon: p._placeIcon, emoji: p._emoji || L.emoji || p.emoji || '', color: p._color || L.color,
+    letter: opt?.letter || null, context: isCtx, planPoint: planPoint(L), links, foot, media: isPoint ? placeMedia(p) : null, refresh: !!o.refresh };
+  if (o.trails?.length) {
+    if (L.type === 'route') base.related = E.outdoor.cards.nearby(o.trails, { compact: true });
+    else base.detail = E.outdoor.cards.nearby(o.trails);
+  }
   const timeChip = () => {
     if (E.config.time?.enabled && p.time_from == null && p.hours_known === false) return { text: '🕒 Hours not listed' };
     if (!(E.config.time?.enabled && p.time_from != null && p.time_to != null)) return null;
@@ -2706,42 +3826,77 @@ function showFeatureCard2(L, f, o = {}) {
     const m = metricMeta(k);
     return { label: m.label, text: [m.source ? m.source + (m.scale ? ` (${m.scale})` : '') : m.scale, BASIS[m.basis]?.word || m.basis, m.as_of ? 'as of ' + fmtDate(m.as_of) : null].filter(Boolean).join(' · ') || 'from the map data' };
   })];
-  // actions: Pick, Nope, Walk it, then bound intents (ui: card); up to 4 visible, the rest under ⋯
-  const v = voteInfo(p.id);
-  // 👍 / 👎 decide between the answers; a night market or an MRT station is context, not a candidate
-  const votable = !Q || !!opt || !['choose-one', 'find-place'].includes(Q.kind);
-  const acts = votable ? [
-    { emoji: '👍', label: v.mine === 'up' ? 'Picked' : 'Pick', pressed: v.mine === 'up', onClick: () => vote(L, p.id, 'up') },
-    { emoji: '👎', label: 'Nope', pressed: v.mine === 'down', onClick: () => vote(L, p.id, 'down') },
-  ] : [];
+  const hiking = E.config.plan?.kind === 'hikes';
+  const votes = cardVotes(L, p.id);
+  const line = tripRouteCard(L, f, title);
+  const acts = line?.actions || votes.actions;
   const more = [];
   const w = findWalk(L, f);
   const cardIntents = intentActs('card', item);
   // the card's first agent action sits in the head, next to the licence chip: reachable without scrolling
   const headAct = cardIntents.shift() || null;
-  if (w.route) { const [em, lab] = walkLabel(w.route.mode); acts.push({ emoji: em, label: lab, primary: true, onClick: () => walk(w.route.layer, w.route.id) }); }
+  if (!line && w.route) { const [em, lab, mode] = walkLabel(w.route.mode); acts.push({ emoji: hiking ? '' : em, label: hiking ? 'Preview hike' : lab, primary: hiking || mode !== 'walk', onClick: () => walk(w.route.layer, w.route.id) }); }
   const areaAct = w.area ? { emoji: '🟣', label: `${w.area.minutes || 10}-min ${isBike(w.area.mode) ? 'ride' : 'walk'}`, onClick: () => walk(w.area.layer, w.area.id) } : null;
   if (areaAct && !w.route) acts.push(areaAct); else if (areaAct) more.push(areaAct);
-  acts.push(...cardIntents);
+  (line ? more : acts).push(...cardIntents);
   more.push(...intentActs('card-more', item));
-  const ask = askAct(L, p.id, title); if (ask) more.unshift(ask);
-  more.push({ icon: 'share', label: 'Share', onClick: () => share(title) });
-  if (p.url || p.website) { const u = safeUrl(p.url || p.website); if (u) more.push({ emoji: '🔗', label: 'Website', href: u }); }
-  if (!links.length) { const c = item.lnglat; if (c) more.push({ icon: 'maps', label: 'Open in Maps', href: mapsLink(p.name || title, c) }); }
+  const draft = draftAct(L, p.id, title);
+  const stopMode = isPoint && stopTravelMode(L, f);
+  const sources = sourceActs(L, p);
+  const website = (p.url || p.website) && safeUrl(p.url || p.website);
+  const shareAct = { icon: 'share', label: 'Share', onClick: () => share(title) };
+  // Only simplify default trip cards. Keep custom link sets, comparison cards and leg timetables intact.
+  const directions = links.find(l => l.kind === 'directions');
+  const tripActions = !!directions && (stopMode || (E.config.plan?.days?.length && !Q && !E.config.compare)) &&
+    !E.config.links?.directions?.mode && !Array.isArray(L.def.links) && !E.config.links?.show;
+  const street = links.find(l => l.kind === 'streetview');
+  if (street) street.action = E.ui.streetView?.action(item, street, title);
+  if (line) {
+    base.placeIcon ||= line.icon;
+    subtitle ||= line.subtitle;
+    if (draft) more.unshift(draft);
+    more.push(...sources, ...votes.actions);
+  } else if (tripActions) {
+    const running = dayRouteFeature(E.config.plan?.days?.[E.day])?.properties.mode === 'run';
+    const go = stopMode === 'bicycling' ? 'Cycle there ↗' : stopMode === 'walking' ? (running ? 'Run there ↗' : 'Walk there ↗') : 'By transit ↗';
+    const linkAct = l => ({ label: l.label, href: l.url, onClick: l.onClick });
+    const otherMaps = links.filter(l => l !== directions && l !== street).map(linkAct);
+    // A generic walking link to a hut can contradict the published path.
+    const guide = hiking && L.id === 'trailheads' && sources[0];
+    more.unshift(shareAct, ...(guide ? sources.slice(1) : sources), ...otherMaps, ...acts.splice(0));
+    if (draft) more.unshift(draft);
+    if (guide) {
+      const start = E.config.plan.days[E.day]?.focus?.id === p.id;
+      acts.push({ label: start ? 'Trail guide ↗' : 'Place details ↗', href: guide.href, primary: true });
+      if (start) acts.push({ ...linkAct(directions), label: 'By transit ↗' });
+      if (street) more.push(street.action || linkAct(street));
+    } else {
+      acts.push({ ...linkAct(directions), label: E.config.links?.directions?.label || go, primary: true });
+      if (street) acts.push(street.action || linkAct(street));
+    }
+    // The photo fallback and the generic link row must not repeat these links.
+    base.links = [];
+  } else {
+    if (draft) more.unshift(draft);
+    acts.push(...sources);
+    // Keep Share and the menu reachable even when voting was the only action.
+    (acts.length ? more : acts).push(shareAct);
+  }
+  if (website && !(tripActions && sources.some(a => a.href === website))) more.push({ emoji: '🔗', label: 'Website', href: website });
+  if (L.type !== 'route' && !links.length && E.config.links !== false && L.def.links !== false && !acts.some((a) => a.href)) { const c = item.lnglat; if (c) more.push({ icon: 'maps', label: 'Open in Maps', href: mapsLink(p.name || title, c) }); }
   const chips = [];
   const tc = timeChip(); if (tc) chips.push(tc);
   if (L.type === 'legs') chips.push(...legChips(p));
-  acts.push(...sourceActs(L, p));
   if (p.opening_hours) chips.push({ text: `🕒 ${p.opening_hours}` });
-  chips.push(...voteChips(p.id));
-  const photo = isPoint && E.photos && E.photos.covers(L.id) ? E.photos.card(item, links) : null;
+  chips.push(...votes.chips);
+  const photo = isPoint && E.photos && E.photos.covers(L.id) ? E.photos.card(item, base.links, !!street?.action) : null;
   let found = null;
   if (p._found) found = `Found by ${E.bind?.intents.get(p._found.intent)?.label || 'the agent'} · ${p._found.source}${p._found.at ? ' · ' + fmtAge(p._found.at) : ''}`;
   const moreForHead = [...(headAct && !headAct.disabled ? [headAct] : []), ...cardIntents.filter((x) => !x.disabled), ...intentActs('card-more', item)];
   if (p._found && p.address && !subtitle.includes(p.address)) subtitle = [subtitle, String(p.address)].filter(Boolean).join(' · ');
   const bodyText = card.body ? fill(card.body, p) : (p.note || p.description || '');
   E.ui.showCard({ ...base, subtitle, licence: licenceChip(item, li, licencePending), headActs: headAct ? [headAct] : [], photo, why, body: why?.lines?.length ? '' : bodyText, about: why?.lines?.length && bodyText ? bodyText : null,
-    chips, facts, pending, outcome: outcomeFor(item), actions: [...acts.slice(0, 4), ...acts.slice(4)], moreActions: more,
+    chips, facts, pending, outcome: outcomeFor(item), actions: acts, moreActions: more, tripActions, routeCard: !!line,
     bars, barsOpen: !why?.lines?.length && bars.length > 0 && bars.length <= 3, barsKey: 'nums', how, found,
     foot: [foot, typeof p.name_note === 'string' ? p.name_note : null, E.photos?.photo(item.ref) ? E.photos.attribution : null].filter(Boolean).join(' · '),
     onLongPress: moreForHead.length ? () => E.ui.actionSheet(title, moreForHead) : null });
@@ -2916,14 +4071,14 @@ const uw = {
   emit: (evt, payload) => E.emit(evt, payload),
   select: (layerId, id, o) => select(layerId, id, o),
   /** the map's own history (nav.js): uw.navigate('back' | 'forward') → moved?; uw.page() → { path, title, canGoBack, canGoForward } */
-  navigate: (dir) => nav.go(dir),
-  page: () => nav.page(),
+  navigate,
+  page: () => currentPage(nav.page()),
   clearSelection: () => clearSelection(),
   flyTo: (t, o) => flyTo(t, o),
   setTime: (h) => setTime(h, { final: true }),
   setVibe: (v) => setVibe(v, { final: true }),
   setLayerVisible: (id, on) => setLayerVisible(id, on),
-  setDay: (i) => setDay(i),
+  setDay: chooseDay,
   set3d: (on) => set3d(on),
   walk: (layerId, id) => walk(layerId, id),
   dropPin: (ll) => dropPin(ll),

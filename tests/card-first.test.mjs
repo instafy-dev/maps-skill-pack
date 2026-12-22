@@ -18,7 +18,7 @@ const UW = path.join(SKILL, 'scripts', 'uw.mjs');
 const { cardCommand } = await import(pathToFileURL(path.join(SKILL, 'scripts', 'lib', 'cmd-site.mjs')).href);
 const { unplacedSightsAdvice } = await import(pathToFileURL(path.join(SKILL, 'scripts', 'lib', 'cmd-handoff.mjs')).href);
 const flat = (f) => fs.readFileSync(path.join(SKILL, f), 'utf8').replace(/\s+/g, ' ');
-const OPEN = '(cd <site> && instafy preview open --title "<title>" --serve-cmd "uw host . --port {port}" --start --json)';
+const OPEN = '(cd <site> && instafy preview open --title "<title>" --serve-cmd "uw host . --port {port}" --shared-location --start --json)';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uw-card-'));
 const servers = [];
@@ -34,6 +34,7 @@ test('SKILL.md: the card right after `uw new`, before any lookup; step 9 only re
   const step4 = md.indexOf('4. `uw add-point <site>');
   assert.ok(step3 > 0 && open > step3 && open < step4, `the card command is in step 3 (${step3} < ${open} < ${step4})`);
   assert.equal(md.indexOf(OPEN, open + 1), -1, 'one card command');
+  assert.match(md.slice(open, step4), /If `--shared-location` is unknown, retry without that flag only/);
   // every lookup comes after it (step 2's geocode gives the centre `uw new` needs)
   for (const cmd of ['uw add-point <site>', 'uw places <site>', 'uw enrich <site>', 'uw question <site>']) {
     assert.ok(md.indexOf(cmd) > open, `${cmd} after the card`);
@@ -98,19 +99,20 @@ test('uw new names the card command as the next step, served from the site\'s ow
     { cwd: tmp, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const lines = r.stdout.split('\n');
-  const card = lines.findIndex((l) => l === 'Next, at once: its card: (cd lx && instafy preview open --title "Lisbon in 3 days" --serve-cmd "uw host . --port {port}" --start --json)');
+  const card = lines.findIndex((l) => l === 'Next, at once: its card: (cd lx && instafy preview open --title "Lisbon in 3 days" --serve-cmd "uw host . --port {port}" --shared-location --start --json)');
   const trip = lines.findIndex((l) => l.startsWith('Then: a trip (Lisbon (3 nights))'));
   assert.ok(card > 0 && trip > card, r.stdout);
+  assert.match(r.stdout, /--shared-location as unknown, retry the card command without that flag only/);
   const plain = spawnSync(process.execPath, [UW, 'new', 'cafes', '--asked', '', '--title', 'Cafés', '--center', '-9.1393,38.7107'], { cwd: tmp, encoding: 'utf8' });
   assert.match(plain.stdout, /Next, at once: its card: \(cd cafes && instafy preview open --title "Cafés" --serve-cmd "uw host \. --port \{port\}" .*\)\nThen \(SKILL\.md procedure step 4\): uw add-point cafes/);
 });
 
 test('cardCommand: the title and the site\'s path stay one word each for the shell', () => {
-  assert.equal(cardCommand("Lisbon's best", 'sites/lisbon'), `(cd sites/lisbon && instafy preview open --title "Lisbon's best" --serve-cmd "uw host . --port {port}" --start --json)`);
-  assert.equal(cardCommand('Under $600 "deals"', 'sites/deals'), `(cd sites/deals && instafy preview open --title 'Under $600 "deals"' --serve-cmd "uw host . --port {port}" --start --json)`);
+  assert.equal(cardCommand("Lisbon's best", 'sites/lisbon'), `(cd sites/lisbon && instafy preview open --title "Lisbon's best" --serve-cmd "uw host . --port {port}" --shared-location --start --json)`);
+  assert.equal(cardCommand('Under $600 "deals"', 'sites/deals'), `(cd sites/deals && instafy preview open --title 'Under $600 "deals"' --serve-cmd "uw host . --port {port}" --shared-location --start --json)`);
   // a site made in the folder the command runs in is served from there
-  assert.equal(cardCommand("It's $5"), `instafy preview open --title 'It'\\''s $5' --serve-cmd "uw host . --port {port}" --start --json`);
-  assert.equal(cardCommand('Cafés', 'sites/my cafés'), `(cd 'sites/my cafés' && instafy preview open --title "Cafés" --serve-cmd "uw host . --port {port}" --start --json)`);
+  assert.equal(cardCommand("It's $5"), `instafy preview open --title 'It'\\''s $5' --serve-cmd "uw host . --port {port}" --shared-location --start --json`);
+  assert.equal(cardCommand('Cafés', 'sites/my cafés'), `(cd 'sites/my cafés' && instafy preview open --title "Cafés" --serve-cmd "uw host . --port {port}" --shared-location --start --json)`);
 });
 
 // A "3 days in Seville" turn ran `uw new sites/seville-3-days … && instafy preview open … --serve-cmd "uw host . --port
@@ -151,7 +153,7 @@ function fakeTools() {
   fs.writeFileSync(path.join(bin, 'instafy'), `#!${process.execPath}
 const a = process.argv.slice(2);
 if (a[0] !== 'preview' || a[1] !== 'open') process.exit(64);
-require('node:fs').writeFileSync(process.env.CARD_LOG, JSON.stringify({ cwd: process.cwd(), serveCmd: a[a.indexOf('--serve-cmd') + 1], start: a.includes('--start') }));
+require('node:fs').writeFileSync(process.env.CARD_LOG, JSON.stringify({ cwd: process.cwd(), serveCmd: a[a.indexOf('--serve-cmd') + 1], start: a.includes('--start'), sharedLocation: a.includes('--shared-location') }));
 `, { mode: 0o755 });
   return bin;
 }
@@ -166,7 +168,7 @@ test('the card\'s command, chained after `uw new` from the space\'s folder, serv
     { cwd: space, encoding: 'utf8' });
   assert.equal(made.status, 0, made.stderr);
   const next = made.stdout.split('\n').find((l) => l.startsWith('Next, at once: its card: '))?.slice('Next, at once: its card: '.length);
-  assert.equal(next, '(cd sites/seville && instafy preview open --title "Three days in Seville" --serve-cmd "uw host . --port {port}" --start --json)', made.stdout);
+  assert.equal(next, '(cd sites/seville && instafy preview open --title "Three days in Seville" --serve-cmd "uw host . --port {port}" --shared-location --start --json)', made.stdout);
 
   // the turn's own chained command, from the space's folder, through a shell: the card's folder is the map's
   const bin = fakeTools(), log = path.join(tmp, 'card.json');
@@ -178,6 +180,7 @@ test('the card\'s command, chained after `uw new` from the space\'s folder, serv
   assert.equal(path.relative(space, card.cwd), path.join('sites', 'lisbon'), 'the card\'s site is the map\'s own folder, not the space');
   assert.equal(card.serveCmd, 'uw host . --port {port}');
   assert.equal(card.start, true);
+  assert.equal(card.sharedLocation, true);
 
   // the serve command, from the folder the card ran in: the map, and nothing outside its folder
   const map = await serve(card.serveCmd, card.cwd);
@@ -198,7 +201,7 @@ test('the card\'s command, chained after `uw new` from the space\'s folder, serv
     assert.equal(whole.status, 2, `${extra}: ${whole.stdout}${whole.stderr}`);
     // two maps (another chat's too): which one the card is for is the turn's own folder, never the first one listed
     assert.equal(whole.stderr.trim(), 'error: . holds no map (map.config.json) or bound site (bound.json), so uw host would put every file in it on the web. '
-      + 'The maps\' own folders: sites/lisbon, sites/seville. Serve the one the card is for (the folder uw new made), from its folder: (cd <its folder> && instafy preview open --title "<title>" --serve-cmd "uw host . --port {port}" --start --json), or uw host <its folder> --detach.');
+      + 'The maps\' own folders: sites/lisbon, sites/seville. Serve the one the card is for (the folder uw new made), from its folder: (cd <its folder> && instafy preview open --title "<title>" --serve-cmd "uw host . --port {port}" --shared-location --start --json), or uw host <its folder> --detach.');
     assert.equal(await fetch(`http://127.0.0.1:${port}/AGENTS.md`).then(() => true, () => false), false, 'nothing answers');
   }
   // one map below: its own command
@@ -207,7 +210,7 @@ test('the card\'s command, chained after `uw new` from the space\'s folder, serv
   assert.equal(spawnSync(process.execPath, [UW, 'new', 'sites/porto', '--asked', '', '--title', 'Porto', '--center', '-8.6291,41.1579', '--zoom', '13'], { cwd: one, encoding: 'utf8' }).status, 0);
   const single = spawnSync(process.execPath, [UW, 'host', '.', '--port', String(await freePort())], { cwd: one, encoding: 'utf8', timeout: 20000, env: { ...process.env, UW_NO_CACHE: '1' } });
   assert.equal(single.status, 2, single.stdout + single.stderr);
-  assert.match(single.stderr, /The map's own folder: sites\/porto\. Serve that one, from its folder: \(cd sites\/porto && instafy preview open --title "<title>" --serve-cmd "uw host \. --port \{port\}" --start --json\), or uw host sites\/porto --detach\.$/m);
+  assert.match(single.stderr, /The map's own folder: sites\/porto\. Serve that one, from its folder: \(cd sites\/porto && instafy preview open --title "<title>" --serve-cmd "uw host \. --port \{port\}" --shared-location --start --json\), or uw host sites\/porto --detach\.$/m);
   // a folder of sites serves its sites and nothing else of it: each site at its own folder; the folder itself, its
   // files and its other folders (another chat's page) are no page
   const gallery = await serve('uw host . --port {port}', path.join(space, 'sites'));

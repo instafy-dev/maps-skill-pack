@@ -4,15 +4,23 @@ import { parseArgs, makeOut, parseList, parseDuration, fmtMinutes, haversine, ro
 import { isSkip, overpass, withCap } from './net.mjs';
 import { featureNames } from './expect.mjs';
 import { routeLookup, isochroneLookup, OSRM_MODES } from './route-lookups.mjs';
+import { routeManeuvers } from '../../starter/engine/maneuvers.mjs';
+import { runMinutes, runPace } from '../../starter/engine/day-walk.mjs';
 import { openSite, checkLayerId, writeOwnedLayer, assertOwned, layerHint, registerLayer, resolvePoint, loadLayer } from './site.mjs';
 import { politeFetch, pageText } from './cmd-cite.mjs';
 import { pageDurations, pageStatesDuration, describeDurations } from './durations.mjs';
 
 export const helps = {
-  route: `route <dir> --layer <id> --from <pt> --to <pt> [--via <pt> …] [--mode foot|bike|car] [--name "Day 1 walk"] [--id slug] [--append] [--json]
+  route: `route <dir> --layer <id> --from <pt> --to <pt> [--via <pt> …] [--mode foot|run|bike|car] [--name "Day 1 walk"] [--id slug] [--append] [--json]
   <pt> is "lng,lat" or "<layer>:<featureId>" (e.g. hotels:via-loft). FOSSGIS OSRM (routing.openstreetmap.de) → a LineString
   with duration_min, distance_km, mode, from/to names. Replaces the layer file unless --append (then same id is replaced).
-  Config: { "type": "route", "animate": true } gives the "Walk it ▶" animation.`,
+  Config: { "type": "route", "animate": true } gives the "Preview walk" animation.
+  For a day loop: route <dir> --day 1 --mode bike|run|foot [--from layer:id] [--via layer:id …] [--layer loop1]
+  A run uses pedestrian paths. --pace 5:30 or --pace 5.5 sets minutes per kilometre (default 6:00). Stops are extra.
+  Route and link just that day. Defaults to its base and visits, reusing an existing loop's mode and layer.
+  For a new one-day outing give --from and each --via in order. To reorder, add or drop visits give the full
+  new --via list and revised --text. Optional --pause "1:30-minute coffee break" adds a text item after stop 1.
+  Use --note for a single line of up to 120 characters. For an existing line use uw set <dir> plan:day1 --route <layer>.`,
   isochrone: `isochrone <dir> --layer <id> (--from layer:<layerId> | --from <layer>:<featureId> | --from lng,lat) [--minutes 10[,15]] [--mode foot|bike] [--json]
   Valhalla (valhalla1.openstreetmap.de) → polygons of what is reachable in N minutes, one per source feature, with props
   for (= source feature id), minutes, mode, name. Config: { "type": "areas", "linkedTo": "<layerId>" } shows the selected one.
@@ -40,53 +48,87 @@ export const helps = {
 // Shown by the engine in the map credits (GeoJSON top-level "attribution"). FOSSGIS asks for a "fix the map" link.
 const ROUTE_ATTRIB = 'Routing: OSRM (FOSSGIS) · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Fix the map</a>';
 const ISO_ATTRIB = (mode) => `${mode === 'bike' ? 'Bike areas' : 'Walk areas'}: Valhalla (FOSSGIS) · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Fix the map</a>`;
-const MODE_ALIAS = { walk: 'foot', walking: 'foot', pedestrian: 'foot', cycling: 'bike', bicycle: 'bike', drive: 'car', driving: 'car' };
+const MODE_ALIAS = { walk: 'foot', walking: 'foot', pedestrian: 'foot', running: 'run', cycling: 'bike', bicycle: 'bike', drive: 'car', driving: 'car' };
+
+function paceMinutes(input) {
+  const clock = /^(\d+):([0-5]\d)$/.exec(input);
+  const pace = clock ? Number(clock[1]) + Number(clock[2]) / 60 : /^\d+(?:\.\d+)?$/.test(input) ? Number(input) : NaN;
+  if (!Number.isSafeInteger(Math.round(pace * 60)) || pace < 1 / 60)
+    throw new UsageError('--pace needs minutes per kilometre, for example 5:30 or 5.5');
+  return pace;
+}
 
 export async function route(argv) {
   const args = parseArgs(argv, { layer: 'string', from: 'string', to: 'string', via: 'multi', mode: 'string', name: 'string', id: 'string',
-    append: 'bool', force: 'bool', simplify: 'number' }, { positionals: [1, 1], command: 'route' });
+    append: 'bool', force: 'bool', simplify: 'number', day: 'number', text: 'string', note: 'string', pause: 'string', pace: 'string' }, { positionals: [1, 1], command: 'route' });
   if (args.help) return console.log(helps.route);
   const out = makeOut(args);
   const site = openSite(args._[0]);
+  const day = args.day === undefined ? null : (await import('./route-day.mjs')).prepareDay(site, args);
+  if (!day && [args.text, args.note, args.pause].some((v) => v !== undefined)) throw new UsageError('--text, --note and --pause require --day');
   const layer = checkLayerId(args.layer);
   assertOwned(site, layer, 'route', args.force || args.append);
   if (!args.from || !args.to) throw new UsageError('route needs --from <pt> and --to <pt> (lng,lat or layer:id)');
   const mode = MODE_ALIAS[args.mode] || args.mode || 'foot';
-  if (!OSRM_MODES.includes(mode)) throw new UsageError(`--mode "${args.mode}" is not supported; use foot, bike or car`);
+  const profile = mode === 'run' ? 'foot' : mode;
+  if (day && !['foot', 'bike'].includes(profile)) throw new UsageError('--day supports --mode foot, run or bike');
+  if (!OSRM_MODES.includes(profile)) throw new UsageError(`--mode "${args.mode}" is not supported; use foot, run, bike or car`);
+  if (args.pace !== undefined && mode !== 'run') throw new UsageError('--pace requires --mode run');
+  const pace = mode === 'run' ? paceMinutes(args.pace ?? day?.savedPace ?? runPace()) : null;
   const pts = [resolvePoint(site, args.from, 'from'), ...args.via.map((v) => resolvePoint(site, v, 'via')), resolvePoint(site, args.to, 'to')];
   const straight = pts.slice(1).reduce((d, p, i) => d + haversine(pts[i].coord, p.coord), 0);
-  if (straight > (mode === 'foot' ? 60000 : mode === 'bike' ? 200000 : 2000000))
+  if (straight > (profile === 'foot' ? 60000 : mode === 'bike' ? 200000 : 2000000))
     throw new UsageError(`the stops are ${(straight / 1000).toFixed(0)} km apart, too far for --mode ${mode}. Check the points (lng,lat order) or use legs for long trips.`);
   out.log(`Routing ${pts.map((p) => p.name).join(' → ')} (${mode})…`);
-  const { data, label: routedBy } = await routeLookup(pts.map((p) => p.coord), { mode });
+  const { data, label: routedBy } = await routeLookup(pts.map((p) => p.coord), { mode: profile });
   if (data.code !== 'Ok' || !data.routes?.length)
     throw new UserError(`no ${mode} route found (${data.code || 'unknown'}: ${data.message || ''}). Are both points on/near roads or paths?`);
   const r = data.routes[0];
   // Snapping distance: warn when a point is far from the network (likely a bad coordinate).
   (data.waypoints || []).forEach((w, i) => { if (w.distance > 300) out.warn(`${pts[i].name} is ${Math.round(w.distance)} m from the nearest ${mode} path; check that point.`); });
+  if (day && (r.geometry?.type !== 'LineString' || !(r.geometry.coordinates?.length > 1) ||
+      !Number.isFinite(r.duration) || !Number.isFinite(r.distance))) throw new UserError('incomplete loop from the routing service');
+  const maneuvers = mode !== 'car' ? routeManeuvers(r) : [];
   let coords = r.geometry.coordinates;
-  if (args.simplify) coords = simplifyLine(coords, args.simplify);
+  if (args.simplify && maneuvers.length) {
+    // Keep decision points even when an author simplifies a long route.
+    const reduced = [coords[0]];
+    let start = 0;
+    for (const turn of maneuvers) {
+      const part = simplifyLine(coords.slice(start, turn.index + 1), args.simplify);
+      for (let j = 1; j < part.length; j++) reduced.push(part[j]);
+      start = turn.index;
+      turn.index = reduced.length - 1;
+    }
+    coords = reduced;
+  } else if (args.simplify) coords = simplifyLine(coords, args.simplify);
   const name = args.name || `${pts[0].name} → ${pts[pts.length - 1].name}`;
   const id = args.id || slugify(args.name || '') || `route-${slugify(pts[0].id || 'a')}-${slugify(pts[pts.length - 1].id || 'b')}`.replace(/--+/g, '-');
   const props = {
-    id, name, mode, emoji: { foot: '🚶', bike: '🚲', car: '🚗' }[mode],
-    duration_min: Math.round(r.duration / 60), distance_km: Math.round(r.distance / 10) / 100,
+    id, name, mode, emoji: { foot: '🚶', run: '🏃', bike: '🚲', car: '🚗' }[mode],
+    ...(pace ? { pace_min_km: pace } : {}),
+    duration_min: pace ? runMinutes(r.distance, pace) : Math.round(r.duration / 60), distance_km: Math.round(r.distance / 10) / 100,
     from: pts[0].id || pts[0].coord.join(','), to: pts[pts.length - 1].id || pts[pts.length - 1].coord.join(','),
     from_name: pts[0].name, to_name: pts[pts.length - 1].name,
     ...(args.via.length ? { via: pts.slice(1, -1).map((p) => p.id || p.coord.join(',')) } : {}),
     source: `${routedBy} / OpenStreetMap`,
   };
   const feature = { type: 'Feature', geometry: { type: 'LineString', coordinates: roundCoords(coords) }, properties: props };
+  // A GeoJSON foreign member stays out of MapLibre's per-tile feature properties.
+  if (maneuvers.length) feature.maneuvers = maneuvers;
   let features = [feature];
   if (args.append) {
     const prev = loadLayer(site, layer, { required: false });
     if (prev) features = prev.features.filter((f) => f?.properties?.id !== id).concat([feature]);
   }
-  const w = writeOwnedLayer(site, layer, { type: 'FeatureCollection', attribution: ROUTE_ATTRIB, features }, { cmd: 'route', force: args.force || args.append, out });
-  const hint = layerHint(site, layer, 'route', { style: { color: '#7c3aed', width: 5 }, animate: true });
-  const registered = registerLayer(site, hint);
-  out.result({ ok: true, layer, file: w.rel, id, mode, duration_min: props.duration_min, distance_km: props.distance_km, count: features.length, registered_layer: registered ? hint : null }, [
+  const fc = { type: 'FeatureCollection', attribution: ROUTE_ATTRIB, features };
+  const hint = layerHint(site, layer, 'route', { title: day?.title, style: { color: mode === 'car' ? '#7c3aed' : 'route', width: 5 }, animate: true });
+  const w = day ? day.save(fc, hint, out) : writeOwnedLayer(site, layer, fc, { cmd: 'route', force: args.force || args.append, out });
+  const registered = day ? `Day ${args.day} linked to ${layer} (${mode}).` : registerLayer(site, hint);
+  out.result({ ok: true, ...(day ? { day: args.day } : {}), layer, file: w.rel, id, mode, ...(pace ? { pace_min_km: pace } : {}),
+    duration_min: props.duration_min, distance_km: props.distance_km, count: features.length, registered_layer: registered ? hint : null }, [
     `Wrote route ${layer}:${id} to ${w.rel}: ${props.emoji} ${fmtMinutes(props.duration_min)}, ${props.distance_km} km (${name})`,
+    ...(pace ? [`Estimated moving time at ${Number(pace.toFixed(2))} min/km. Allow extra time for stops.`] : []),
     registered,
   ]);
 }
