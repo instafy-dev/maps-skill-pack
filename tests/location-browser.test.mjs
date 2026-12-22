@@ -1718,7 +1718,12 @@ test('shared-location keeps activity badges for blank portraits without retrying
       return read.apply(this, args);
     };
   });
+  // The host and frame should stay in one location lifetime through GPU setup.
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 60000));
   await shareNinePeople(page);
+  await fr.locator('canvas.uw-group-scene').waitFor({ state: 'attached' });
+  await page.clock.runFor(64);
   await fr.getByRole('button', { name: '9 people' }).tap();
   const list = fr.getByRole('dialog', { name: 'Follow someone' });
   const portraits = list.locator('.uw-member-figure canvas');
@@ -1727,9 +1732,11 @@ test('shared-location keeps activity badges for blank portraits without retrying
   assert.equal(await list.locator('.uw-member-figure .uw-place-icon svg').count(), 2);
   await page.evaluate(() => { window.people.positions[1].latitude += .0004; window.broadcast(); });
   await list.locator('.uw-member').filter({ hasText: 'Rider 1' }).getByText(/m away/).waitFor();
-  await fr.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.clock.runFor(64);
   assert.equal(await fr.evaluate(() => window.portraitReads), 9, 'one snapshot per member');
   await page.evaluate(() => { window.people.positions[5].activity = 'bike'; window.broadcast(); });
+  await list.getByRole('button', { name: /Follow Rider 5 · Cycling/ }).waitFor({ state: 'attached' });
+  await page.clock.runFor(64);
   await list.locator('.uw-member').filter({ hasText: 'Rider 5' }).locator('canvas').waitFor({ state: 'attached' });
   assert.equal(await fr.evaluate(() => window.portraitReads), 10, 'an activity change requests a new portrait');
 });
