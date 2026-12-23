@@ -3,7 +3,22 @@
 All notable changes to this pack. Versions follow [semantic versioning](https://semver.org/); the release tag is
 `v<version>` and `skills/interactive-map/.instafy-pack.json` carries the same version.
 
-## 0.1.44 (unreleased)
+## 0.1.45 (unreleased)
+
+- **Load trail tools only on trips.** Maps without a trip skip two script requests and still support
+  relief and 3D terrain. Hiking plans load elevation profiles and trail links on demand. A saved route
+  remains usable if the optional controls cannot load.
+
+## 0.1.44 (2026-12-23)
+
+- **Follow a group in Studio.** Join privately, then choose a person to follow or fit the group on screen.
+  Sharing your own position requires a separate choice. Group positions stay out of map files and chat.
+  With a compatible host, use `instafy preview open --shared-location` to show the sharing control.
+  If an older CLI rejects the flag, retry without it.
+
+- **See when a rider loses signal.** A dashed ring shows the age of a stale fix. The marker disappears
+  after eight seconds. The camera can resume following after a fresh fix in the same session. Pan or
+  select a different view to cancel. A pause or departure removes the marker when Studio reports it.
 
 - **Edit the place you picked.** `uw set` updates an inline feature directly in `map.config.json`, even when
   an old layer file contains a place with the same ID. It refuses ambiguous IDs and remote layers. Saving a map

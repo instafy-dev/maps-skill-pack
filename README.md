@@ -87,8 +87,10 @@ accepts it. They revalidate static files on reload and send only changed content
 the original file offsets. The files on disk stay editable.
 
 The starter fetches the itinerary settings alongside the map library. It loads comparison tools,
-street photo catalogues and embedded Street View support only when configured. A saved outdoor
-network downloads while the map starts. Place photos load when you open a stop, the panorama viewer
+street photo catalogues and embedded Street View support only when configured. Only trips load
+Outdoor controls. Maps without a plan can still use terrain and relief. Only hiking plans load
+the elevation profile and trail links. A saved outdoor network downloads while the map starts.
+Place photos load when you open a stop, the panorama viewer
 when you open a 360° photo, the ride player on **Preview ride** and GPS guidance on **Follow me**.
 Location starts on that tap and **Stop following** stays available while guidance loads.
 

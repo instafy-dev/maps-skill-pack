@@ -462,6 +462,31 @@ test('a private viewer stops saving and clears a chat pick before the first grou
   assert.deepEqual(errors, []);
 });
 
+test('flat maps skip trail and hike controls while unplanned relief retains the 3D toggle', { skip, timeout: 120000 }, async () => {
+  const dir = makeSite('optional-terrain');
+  const { page, errors } = await open(dir, { viewport: { width: 390, height: 780 } });
+  const ready = () => page.waitForFunction(() => window.__uwReady === true, null, { timeout: 60000 });
+  const modules = () => page.evaluate(() => performance.getEntriesByType('resource')
+    .map(r => new URL(r.name).pathname).filter(p => /^\/engine\/(outdoor|hike-ui)\.mjs$/.test(p)));
+  await ready();
+  assert.equal(await page.evaluate(() => uw.select('__outdoor', 'removed')), false);
+  assert.deepEqual(await modules(), []);
+
+  const file = path.join(dir, 'map.config.json');
+  const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  cfg.basemap.relief = true;
+  cfg.layers.push({ id: 'walk', type: 'route', data: { type: 'FeatureCollection', features: [
+    { type: 'Feature', properties: { id: 'park' }, geometry: { type: 'LineString', coordinates: [PLACES.sight, PLACES.base] } },
+  ] } });
+  fs.writeFileSync(file, JSON.stringify(cfg));
+  await page.reload();
+  await ready();
+  assert.deepEqual(await modules(), []);
+  assert.ok(await page.evaluate(() => uw.getLayer('walk').byFid.has('park')));
+  assert.equal(await page.evaluate(() => { uw.set3d(true); return uw.map.getTerrain()?.source; }), 'uw--dem');
+  assert.deepEqual(errors, []);
+});
+
 test('a dark page draws a dark map from its first frame, while the tiles are still on their way; a light page a light one', { skip, timeout: 120000 }, async () => {
   const dir = makeSite('paint');
   for (const scheme of ['dark', 'light']) {

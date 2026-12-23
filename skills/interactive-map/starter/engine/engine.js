@@ -11,8 +11,7 @@ import { dayWalks, dayStops, routeChoices, runMinutes, runPace } from './day-wal
 import { createCourse, FIX_LIFETIME_MS } from './course.mjs';
 import { UI, mapsLink, walkMinutes, dayStopNumbers, routeStats } from './ui.js';
 import { Layers, ensureIcon, ensureLetter, handleMissing, keywordInk, routeColor, RANK } from './layers.js';
-import { applyLabels, applyOverrides, DEM_ATTRIBUTION, Look, lookFor, skyFor } from './look.js';
-import { outdoorLayer, outdoorStyle, loadOutdoor } from './outdoor.mjs';
+import { applyLabels, applyOverrides, applyTerrain, DEM_ATTRIBUTION, Look, lookFor, outdoorLayer, skyFor } from './look.js';
 import {
   h, clamp, fill, fmtHour, fmtMetric, fmtNum, humanize, inWindow, center, bbox, lineCoords, cumulative, along, distM,
   pointInGeom, round6, debounce, rafThrottle, reducedMotion, prefersDark, timeIcon,
@@ -593,7 +592,7 @@ function restorePlanView(view) {
 }
 
 function selectOutdoor(id, o) {
-  const { network, cards } = E.outdoor;
+  const { network, cards } = E.outdoor || {};
   const f = network?.get(id);
   if (!f) return false;
   resume.selection.clear();
@@ -2364,7 +2363,7 @@ function set3d(on, move = true) {
     E.btn3d.setAttribute('aria-pressed', String(!!on));
   }
   E.ui.syncTilt();
-  try { E.outdoor?.syncTerrain(); } catch (e) { E.error('terrain toggle failed: ' + e.message, e); }
+  try { if (E.layers) applyTerrain(E, E.outdoor?.enabled); } catch (e) { E.error('terrain toggle failed: ' + e.message, e); }
   if (on) map.setSky(skyFor(lookFor(E.config.basemap?.theme || 'auto', E.hour, !!E.config.time?.enabled).dark, E.look));
   if (move) {
     zeroPadding();
@@ -2580,7 +2579,9 @@ async function boot() {
     : typeof config.signal?.metrics === 'string' ? fetchJSON(config.signal.metrics).catch((e) => e) : null;
   // Start configured features alongside the basemap. Plain trips don't fetch the
   // comparison engine, street photo catalogue or an embedded scene viewer.
-  const outdoorModules = loadOutdoor(config);
+  const trip = !!config.plan?.days?.length;
+  const outdoor = trip ? import('./outdoor.mjs').catch(() => null) : null;
+  const outdoorModules = outdoor?.then(m => m?.loadOutdoor(config));
   const questionModule = qcfg && import('./question.js').then(m => m.Question).catch(() => null);
   const streetModule = config.links?.streetviewEmbeds && import('./street-view.mjs').catch(() => null);
   const photosPromise = config.photos && Promise.all([
@@ -2596,10 +2597,10 @@ async function boot() {
 
   // Put the saved day in the sheet before graphics setup. Street tiles, the style and the
   // interactive pins can arrive later. Start the map immediately and keep the host ready signal.
-  const trip = !!config.plan?.days?.length;
   // Only a standalone capture needs the card artwork. Keep it off the Studio frame's load path.
   const cover = window.parent === window && (trip || E.defaultActivity)
     ? import('./route-cover.mjs').catch(() => null) : null;
+  if (config.plan?.kind === 'hikes') ui.hikes = await import('./hike-ui.mjs').catch(() => null);
   if (trip && !qcfg && !config.compare && !hash.s && !hash.p && !E.reloadState?.card &&
       (!E.reloadState?.tab || E.reloadState.tab === 'plan')) {
     ui.previewPlan(config.plan, (hash.d ?? 1) - 1);
@@ -2692,7 +2693,8 @@ async function boot() {
     if (!map.getStyle().projection && (config.view?.zoom ?? 1.6) < 5) { try { map.setProjection({ type: 'globe' }); } catch { /* older style spec */ } }
     if (!E.look) basemapLook(map, config); // the style came in before its listener (never with a style URL)
     E.layers = new Layers(E);
-    E.outdoor = outdoorStyle(E, await outdoorModules);
+    E.outdoor = (await outdoor)?.outdoorStyle(E, await outdoorModules);
+    if (!E.outdoor) applyTerrain(E);
     const defs = config.layers || [];
     const datas = await Promise.all(dataPromises);
     E.prefetch = new Map(defs.map((d, i) => [d?.id, datas[i]]));
@@ -2846,7 +2848,7 @@ async function boot() {
       if (hash.s?.startsWith(outdoorLayer + ':')) {
         // The optional snapshot must never hold up the trip, or steal focus after the user acts.
         const id = hash.s.slice(outdoorLayer.length + 1), before = E.sel;
-        Promise.resolve(E.outdoor.network?.loading).then(() => {
+        Promise.resolve(E.outdoor?.network?.loading).then(() => {
           if (E.sel === before && !E.pin && !E.viewTouched && !selectOutdoor(id, { fly: !hash.at })) {
             ui.toast('This outdoor section is unavailable.');
           }

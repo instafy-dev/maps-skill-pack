@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "interactive-map",
-  "version": "0.1.44",
+  "version": "0.1.45",
   "description": "Interactive maps, trips and place lookups as an Instafy skill pack",
   "license": "AGPL-3.0-only",
   "homepage": "https://github.com/instafy-dev/maps-skill-pack",
@@ -198,6 +198,6 @@
     }
   },
   "files": 162,
-  "bytes": 4065351,
-  "tree_sha256": "93c4a4c879c4f09eb544b1a0f3ebb01d86953362e4b9380d9e6ea8f80316aa86"
+  "bytes": 4065804,
+  "tree_sha256": "789f4af4a2d47d4a9e84f12febb7b0d5ee34d7cf4cf7746df4be4cd585c1993d"
 }
