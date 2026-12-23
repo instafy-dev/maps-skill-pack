@@ -118,9 +118,13 @@ test('a phone presents, a desktop follows: same state and area, a ripple, no ech
     uw.setLayerVisible('mrt', false);
     uw.map.jumpTo({ center: [121.545, 25.045], zoom: 15.2 });
   }, hotels[1]);
-  await until(async () => JSON.stringify(await stateOf(b)) === JSON.stringify(await stateOf(a)), 8000, 'the follower\'s hash to equal the presenter\'s');
-  const sa = await stateOf(a);
-  assert.equal(sa.l, 'night'); assert.equal(sa.s, `hotels:${hotels[1]}`); assert.deepEqual(sa.off, ['mrt']);
+  // The URL updates are debounced. Both frames can still agree on the old view.
+  const [presenter, follower] = await until(async () => {
+    const [sa, sb] = await Promise.all([stateOf(a), stateOf(b)]);
+    const matches = (s) => s.l === 'night' && s.s === `hotels:${hotels[1]}` && s.off.length === 1 && s.off[0] === 'mrt';
+    return matches(sa) && matches(sb) && [sa, sb];
+  }, 8000, 'both hashes to show the new lens, hotel and hidden MRT layer');
+  assert.deepEqual(follower, presenter);
   // the same area: the follower (a wider frame) shows all of what the presenter sees, and not much more
   let va, vb, ov = 0;
   await until(async () => {
