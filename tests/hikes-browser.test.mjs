@@ -128,4 +128,19 @@ test('phone hiking shortlist switches tracks, previews and follows the saved pat
   assert.equal(await page.locator('.uw-me').count(), 0);
   assert.deepEqual(reroutes, []);
   assert.deepEqual(errors, []);
+
+  // A stale link and a missing optional module must not strand the saved map.
+  const blocked = [];
+  await page.route(/\/engine\/(outdoor|hike-ui)\.mjs$/, route => {
+    blocked.push(new URL(route.request().url()).pathname);
+    return route.abort();
+  });
+  await page.goto(`http://127.0.0.1:${port}/?offline#s=__outdoor:removed&d=1`);
+  await page.waitForFunction(() => window.__uwReady || document.querySelector('.uw-fatal'), null, { timeout: 30000 });
+  assert.deepEqual(blocked.sort(), ['/engine/hike-ui.mjs', '/engine/outdoor.mjs']);
+  assert.equal(await choices.count(), 2);
+  await choices.first().press('ArrowRight');
+  assert.equal(await page.evaluate(() => uw.state.day), 1);
+  assert.equal(await button('Preview hike').count(), 1);
+  assert.deepEqual(errors, []);
 });

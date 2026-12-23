@@ -6,7 +6,6 @@ import { placePath } from './place-icons.mjs';
 import { badgeGlyph } from './layers.js';
 import { placeGallery } from './gallery.mjs';
 import { dayStops, routeChoices, runMinutes, runPace } from './day-walk.mjs';
-import { hikeStats, elevationProfile, hikeLinks } from './hike-ui.mjs';
 
 /** Match list numbers to pins only for a day with one unambiguous visit per place. */
 export function dayStopNumbers(day, layers) {
@@ -670,8 +669,8 @@ export class UI {
       const id = `uw-day-${j + 1}`;
       if (days.length > 1) {
         const label = choices ? title : `Day ${j + 1}`;
-        const secondary = hikes ? hikeStats(day.hike || {}, true) : routes ? null : title.match(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2} [a-z]{3}\b/i)?.[0];
-        const name = hikes ? `${title} · ${hikeStats(day.hike || {})}` : title.startsWith(label) ? title : `${label} · ${title}`;
+        const secondary = hikes ? this.hikes?.hikeStats(day.hike || {}, true) : routes ? null : title.match(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2} [a-z]{3}\b/i)?.[0];
+        const name = hikes && this.hikes ? `${title} · ${this.hikes.hikeStats(day.hike || {})}` : title.startsWith(label) ? title : `${label} · ${title}`;
         const b = h('button.uw-dayrow-h', { type: 'button', 'data-day': j, title,
           'aria-label': name, 'aria-pressed': String(open),
           'aria-controls': id, tabindex: open ? 0 : -1 }, h('strong', label), secondary ? h('span', secondary) : null);
@@ -716,9 +715,9 @@ export class UI {
   dayBody(d, numbers, route, stats, { preview = false, driveHead = null } = {}) {
     const box = h('div.uw-dayrow-b');
     const hike = this.ctx.config.plan?.kind === 'hikes' && d.hike;
-    if (hike) {
-      box.append(h('p.uw-hike-stats', hikeStats(hike)));
-      const profile = elevationProfile(hike.profile);
+    if (hike && this.hikes) {
+      box.append(h('p.uw-hike-stats', this.hikes.hikeStats(hike)));
+      const profile = this.hikes.elevationProfile(hike.profile);
       if (profile) box.append(profile);
     }
     const actions = h('div.uw-day-route');
@@ -781,8 +780,8 @@ export class UI {
     const ideas = !preview && this.ctx.outdoor?.cards?.ideas();
     if (ideas) box.append(ideas);
     if (hike) {
-      if (!d.note && (!hike.status_url || !hike.weather_url)) box.append(h('p.uw-text.uw-day-note', 'Check trail conditions and weather before setting out.'));
-      const links = hikeLinks(hike);
+      if (!d.note && (!this.hikes || !hike.status_url || !hike.weather_url)) box.append(h('p.uw-text.uw-day-note', 'Check trail conditions and weather before setting out.'));
+      const links = this.hikes?.hikeLinks(hike);
       if (links) box.append(links);
     }
     return box;

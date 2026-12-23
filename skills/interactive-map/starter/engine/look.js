@@ -312,8 +312,29 @@ export const HOST_LIGHT_MAX = 0;
 export const HOST_DARK_MIN = 0.85;
 
 // ---------- terrain / 3D ----------
+export const outdoorLayer = '__outdoor';
 export const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 export const DEM_ATTRIBUTION = 'Terrain: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen/AWS Terrain Tiles</a>';
+// Basemap terrain works with or without the optional trail controls.
+export function applyTerrain(ctx, enabled = false) {
+  const { config, map, layers } = ctx;
+  const bm = config.basemap || {};
+  const terrain = ctx.is3d && (enabled || bm.terrain || bm.relief);
+  const shade = terrain || enabled || bm.relief;
+  if (shade && !map.getSource('uw--dem')) {
+    // Draw below water so the sea floor doesn't look like land.
+    const water = map.getStyle().layers.find(l => l.type === 'fill' && /^water/.test(l.id));
+    ensureTerrainSources(map, water?.id || layers.firstSymbol, { visible: enabled || !!bm.relief });
+  }
+  if (!map.getSource('uw--dem')) return;
+  map.setLayoutProperty('uw--hillshade', 'visibility', shade ? 'visible' : 'none');
+  const active = map.getTerrain()?.source === 'uw--dem';
+  if (terrain && !active) {
+    const exaggeration = typeof bm.exaggeration === 'number' ? clamp(bm.exaggeration, 0.5, 3) : 1.35;
+    map.setTerrain({ source: 'uw--dem', exaggeration });
+  } else if (!terrain && active) map.setTerrain(null);
+}
+
 export function ensureTerrainSources(map, beforeId, { visible = false } = {}) {
   if (map.getSource('uw--dem')) return;
   const src = { type: 'raster-dem', tiles: [DEM], encoding: 'terrarium', tileSize: 256, maxzoom: 15,

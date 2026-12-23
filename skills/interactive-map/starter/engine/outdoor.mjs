@@ -1,8 +1,8 @@
 // Outdoor highlights mapped paths as context. Access and current conditions still need checking.
-import { ensureTerrainSources } from './look.js';
-import { clamp, h } from './util.js';
+import { applyTerrain } from './look.js';
+import { h } from './util.js';
 
-export const outdoorLayer = '__outdoor';
+export { outdoorLayer } from './look.js';
 const hasSnapshot = config => config.outdoor?.data === 'data/outdoor.geojson';
 
 // Start these local imports beside the basemap. Route layers and click handlers
@@ -49,7 +49,6 @@ function addDetails(layers) {
 
 export function outdoorStyle(ctx, modules) {
   const { config, map, layers } = ctx;
-  const bm = config.basemap || {};
   const available = !!config.plan?.days?.length && map.getStyle().sources?.openmaptiles?.type === 'vector';
   const routes = available && hasSnapshot(config);
   let enabled = available && (routes || config.plan.kind === 'hikes');
@@ -117,22 +116,7 @@ export function outdoorStyle(ctx, modules) {
     box.append(row, message);
     return box;
   }
-  function syncTerrain() {
-    const terrain = ctx.is3d && (enabled || bm.terrain || bm.relief);
-    const shade = terrain || enabled || bm.relief;
-    if (shade && !map.getSource('uw--dem')) {
-      // Draw below water so the sea floor doesn't look like land.
-      const water = map.getStyle().layers.find(l => l.type === 'fill' && /^water/.test(l.id));
-      ensureTerrainSources(map, water?.id || layers.firstSymbol, { visible: enabled || !!bm.relief });
-    }
-    if (!map.getSource('uw--dem')) return;
-    map.setLayoutProperty('uw--hillshade', 'visibility', shade ? 'visible' : 'none');
-    const active = map.getTerrain()?.source === 'uw--dem';
-    if (terrain && !active) {
-      const exaggeration = typeof bm.exaggeration === 'number' ? clamp(bm.exaggeration, 0.5, 3) : 1.35;
-      map.setTerrain({ source: 'uw--dem', exaggeration });
-    } else if (!terrain && active) map.setTerrain(null);
-  }
+  const syncTerrain = () => applyTerrain(ctx, enabled);
   function apply() {
     if (enabled && !details) {
       details = addDetails(layers);
