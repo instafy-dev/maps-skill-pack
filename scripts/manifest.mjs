@@ -68,9 +68,10 @@ function build() {
     version: pkg.version,
     description: pkg.description,
     license: 'AGPL-3.0-only',
-    homepage: 'https://github.com/instafy-dev/maps-skill-pack',
+    settings: [],
+    writes: [],
     engines: { node: '>=22' },
-    skills: ['SKILL.md'],
+    skill: 'SKILL.md',
     // the launcher a runtime writes into each space (for skills that run `node <skill folder>/scripts/uw.mjs`)
     entry: 'scripts/uw.mjs',
     // commands a runtime puts on PATH in every shell (scripts/pack-commands.mjs)

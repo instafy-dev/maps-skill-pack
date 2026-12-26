@@ -2,7 +2,7 @@
   "name": "maps-skill-pack",
   "version": "0.1.45",
   "private": true,
-  "description": "Interactive maps, trips and place lookups as an Instafy skill pack",
+  "description": "Make interactive maps, plan trips and look up places.",
   "license": "AGPL-3.0-only",
   "engines": { "node": ">=22" },
   "scripts": {

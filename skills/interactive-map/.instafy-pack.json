@@ -2,15 +2,14 @@
   "schema": 1,
   "name": "interactive-map",
   "version": "0.1.45",
-  "description": "Interactive maps, trips and place lookups as an Instafy skill pack",
+  "description": "Make interactive maps, plan trips and look up places.",
   "license": "AGPL-3.0-only",
-  "homepage": "https://github.com/instafy-dev/maps-skill-pack",
+  "settings": [],
+  "writes": [],
   "engines": {
     "node": ">=22"
   },
-  "skills": [
-    "SKILL.md"
-  ],
+  "skill": "SKILL.md",
   "entry": "scripts/uw.mjs",
   "bin": {
     "uw": "scripts/uw.mjs"
