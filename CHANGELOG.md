@@ -9,6 +9,9 @@ All notable changes to this pack. Versions follow [semantic versioning](https://
   relief and 3D terrain. Hiking plans load elevation profiles and trail links on demand. A saved route
   remains usable if the optional controls cannot load.
 
+- The plugin manifest now declares that Maps needs no setup settings and makes no external
+  writes. It names its guide with `skill` and drops the unused `homepage` field.
+
 ## 0.1.44 (2026-12-23)
 
 - **Follow a group in Studio.** Join privately, then choose a person to follow or fit the group on screen.
